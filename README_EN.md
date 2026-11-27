@@ -1,7 +1,10 @@
 # Easy PNGTuber
 
+[![CI](https://github.com/rotejin/EasyPNGTuber/actions/workflows/ci.yml/badge.svg)](https://github.com/rotejin/EasyPNGTuber/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
+[![Sponsor rotejin](https://img.shields.io/badge/Sponsor-rotejin-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/rotejin)
+[![X: @rotejin](https://img.shields.io/badge/X-%40rotejin-000000?logo=x&logoColor=white)](https://x.com/rotejin)
 
 A tool for easily creating expression difference images for PNGTubers.
 
@@ -245,8 +248,19 @@ EasyPNGTuber/
 ├── preview_widget.py     # Preview UI
 ├── gemini_prompt.txt     # AI prompt
 ├── pyproject.toml        # Dependency definitions
+├── uv.lock               # Locked dependency versions
+├── tests/                # Smoke tests
 └── sample/               # Sample images
 ```
+
+---
+
+## Support and contributing
+
+- Questions and bug reports: [Support](.github/SUPPORT.md)
+- Reporting vulnerabilities: [Security policy](.github/SECURITY.md)
+- Contributing: [CONTRIBUTING](.github/CONTRIBUTING.md)
+- Changes: [CHANGELOG.md](CHANGELOG.md)
 
 ---
 

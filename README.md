@@ -1,7 +1,10 @@
 # Easy PNGTuber
 
+[![CI](https://github.com/rotejin/EasyPNGTuber/actions/workflows/ci.yml/badge.svg)](https://github.com/rotejin/EasyPNGTuber/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
+[![Sponsor rotejin](https://img.shields.io/badge/Sponsor-rotejin-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/rotejin)
+[![X: @rotejin](https://img.shields.io/badge/X-%40rotejin-000000?logo=x&logoColor=white)](https://x.com/rotejin)
 
 PNGTuber用の表情差分画像を簡単に作成するツールです。
 
@@ -245,8 +248,19 @@ EasyPNGTuber/
 ├── preview_widget.py     # プレビューUI
 ├── gemini_prompt.txt     # AI用プロンプト
 ├── pyproject.toml        # 依存パッケージ定義
+├── uv.lock               # 依存パッケージの固定バージョン
+├── tests/                # 動作の確かめ
 └── sample/               # サンプル画像
 ```
+
+---
+
+## サポート・開発への参加
+
+- 質問・不具合の報告: [サポートの案内](.github/SUPPORT.md)
+- 脆弱性の報告: [セキュリティポリシー](.github/SECURITY.md)
+- 開発への参加: [CONTRIBUTING](.github/CONTRIBUTING.md)
+- 変更の記録: [CHANGELOG.md](CHANGELOG.md)
 
 ---
 

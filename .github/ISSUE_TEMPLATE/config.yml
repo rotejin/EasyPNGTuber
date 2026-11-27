@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使い方の解説記事（note） / Usage guide (Japanese)
+    url: https://note.com/rotejin/n/n106abaaa3957
+    about: 画面つきの使い方はこちら / A step-by-step guide with screenshots.
+  - name: 作者への連絡（X） / Contact the author (X)
+    url: https://x.com/rotejin
+    about: Issue に合わない連絡はこちらへ / For anything that is not an issue.
