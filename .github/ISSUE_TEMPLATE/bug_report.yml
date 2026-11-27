@@ -1,0 +1,84 @@
+name: 不具合の報告 / Bug report
+description: 起動しない、画像が読めない、位置合わせや保存がおかしい / It does not start or behaves wrongly
+title: "[不具合]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        報告ありがとうございます。Issue は誰でも見られます。個人情報や、使ってよいか分からない画像は貼らないでください。
+        Thanks for the report. Issues are public: please remove personal information and images you may not share.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: 何が起きたか / What happened
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 再現の手順 / Steps to reproduce
+      placeholder: |
+        1. uv run python parts_mixer.py
+        2. 表情シートをドラッグ＆ドロップ
+        3. 「分割＆位置合わせ」を押す
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期待した動き / Expected behavior
+    validations:
+      required: false
+
+  - type: dropdown
+    id: tool
+    attributes:
+      label: どのツールか / Tool
+      options:
+        - Parts Mixer（parts_mixer.py）
+        - Grid Tiler（grid_tiler.py）
+        - Mask Composer（mask_composer.py）
+        - Simple Aligner（simple_aligner_app.py）
+        - インストール（uv sync） / Installation
+        - ドキュメント / Documentation
+        - その他 / Other
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: OS / Operating system
+      placeholder: Windows 11 24H2
+    validations:
+      required: true
+
+  - type: input
+    id: python
+    attributes:
+      label: Python のバージョン / Python version
+      description: uv run python --version
+      placeholder: Python 3.12.10
+    validations:
+      required: true
+
+  - type: input
+    id: image
+    attributes:
+      label: 画像の大きさと形式 / Image size and format
+      placeholder: 2048×2048 の PNG
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 表示されたメッセージ・スクリーンショット / Messages and screenshots
+      description: ターミナルに出た文字があれば貼ってください / Text printed in the terminal
+    validations:
+      required: false
