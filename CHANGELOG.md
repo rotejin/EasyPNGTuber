@@ -13,14 +13,21 @@ All notable changes to this project are recorded here.
 
 Fixed in Parts Mixer: the "eyes ON / mouth OFF" and "eyes OFF / mouth ON" images were swapped, both in the preview and in the saved files (`_eyeON_mouthOFF.png`, `_eyeOFF_mouthON.png`); files saved before this fix have those two swapped. The default eye and mouth sources now match the expression sheet made with the prompt in the README (eyes: bottom left, mouth: top right). Added tests for both.
 
+### 位置合わせの整理
+
+- 位置合わせの説明を、実際の動きに合わせた。これまで「AKAZE がメイン、ORB は予備」と書いていましたが、AKAZE は、最初の公開版から、内部のエラー（OpenCV に無い定数の指定）で毎回失敗し、ORB に切り替わっていました。**実際に動いていたのは、ずっと ORB です。** 動いていなかった AKAZE のコードを外し、README を直しました。位置合わせの結果は、直す前と同じです。
+- OpenCV を 4.13 → 5.1 に更新。OpenCV 5 の `opencv-python` には AKAZE が入っていません。
+
+Alignment has in practice always used ORB: the AKAZE path failed on every call since the first release (it referred to a constant that does not exist in OpenCV) and fell back to ORB. Removed the dead AKAZE code and corrected the README; alignment results are unchanged. Updated OpenCV from 4.13 to 5.1 (its `opencv-python` package no longer includes AKAZE).
+
 ### そのほか
 
-- 依存パッケージを更新（PySide6 6.10.1 → 6.12.0、NumPy 2.4.1 → 2.5.5。OpenCV は 4.13 のまま）。既知の脆弱性は、更新の前もあとも ありません。
+- 依存パッケージを更新（PySide6 6.10.1 → 6.12.0、NumPy 2.4.1 → 2.5.5、OpenCV 4.13 → 5.1）。既知の脆弱性は、更新の前もあとも ありません。
 - 動作の確かめ（`tests/test_smoke.py`）を足した。位置合わせ・画像の読み書き・4 つのツールの窓を、画面を出さずに確かめます。
 - GitHub Actions での自動検査（Windows・Linux。依存パッケージの既知の脆弱性の検査を含む）と、Dependabot の設定を足した。
 - セキュリティポリシー、サポート、開発への参加の案内、Issue と Pull Request のテンプレートを足した。
 
-Updated dependencies (PySide6 6.12.0, NumPy 2.5.5; OpenCV stays on 4.13), added smoke tests, CI on Windows and Linux with a vulnerability check, Dependabot, and the security, support and contributing guides with issue and pull request templates.
+Updated dependencies (PySide6 6.12.0, NumPy 2.5.5, OpenCV 5.1), added smoke tests, CI on Windows and Linux with a vulnerability check, Dependabot, and the security, support and contributing guides with issue and pull request templates.
 
 ## 2026-02-08
 
