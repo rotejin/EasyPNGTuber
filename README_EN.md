@@ -32,7 +32,7 @@ A tool for easily creating expression difference images for PNGTubers.
 
 - Select eyes and mouth from different sources, auto-generate 4 patterns
 - Split & align from 2x2 expression sheets
-- High-precision alignment using AKAZE / ORB feature matching
+- High-precision alignment using ORB feature matching
 - Auto-trim blank borders created by alignment when saving
 - Visualized alignment status (scores and success ratios)
 - Re-tuning flow for low-score images (threshold and quick jump)
@@ -207,10 +207,9 @@ The `sample/` folder contains sample images for testing.
 
 ### Alignment Algorithm
 
-- **AKAZE feature matching** (primary)
-- **ORB** (fallback)
+- **ORB feature matching**
 - **RANSAC** for affine transformation estimation
-- Binary descriptors are matched with binary-appropriate distance metrics
+- Binary descriptors are matched with a binary-appropriate distance metric (Hamming distance)
 
 ### Auto-Trim Specification
 

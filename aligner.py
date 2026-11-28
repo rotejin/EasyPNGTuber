@@ -1,6 +1,6 @@
 """
 位置合わせプロセッサー
-AKAZE/ORB特徴点マッチングで画像の位置ずれを補正
+ORB特徴点マッチングで画像の位置ずれを補正
 """
 import cv2
 import numpy as np
@@ -11,12 +11,7 @@ from dataclasses import dataclass
 @dataclass
 class AlignConfig:
     """位置合わせ設定"""
-    # AKAZEパラメータ
-    akaze_threshold: float = 0.001
-    akaze_n_octaves: int = 4
-    akaze_n_octave_layers: int = 4
-    
-    # ORBパラメータ（フォールバック用）
+    # ORBパラメータ
     orb_n_features: int = 5000
     orb_scale_factor: float = 1.2
     orb_n_levels: int = 8
@@ -47,14 +42,13 @@ class Aligner:
         self.config = config or AlignConfig()
     
     def align(self, base_image: np.ndarray, target_image: np.ndarray,
-              use_orb: bool = False, base_mask: Optional[np.ndarray] = None) -> dict:
+              base_mask: Optional[np.ndarray] = None) -> dict:
         """
-        位置合わせを実行
+        位置合わせを実行（ORB特徴点マッチング）
 
         Args:
             base_image: ベース画像（BGRまたはグレースケール）
             target_image: 位置合わせ対象画像
-            use_orb: Trueの場合ORBを使用、Falseの場合AKAZE
             base_mask: ベース画像用ROIマスク（白=255の領域で特徴点検出）
                        ※ターゲット画像は全体から検出（座標系が異なるため）
 
@@ -65,73 +59,18 @@ class Aligner:
         base_gray = self._to_grayscale(base_image)
         target_gray = self._to_grayscale(target_image)
 
-        if use_orb:
-            return self._align_orb(base_gray, target_gray, base_mask)
-        else:
-            result = self._align_akaze(base_gray, target_gray, base_mask)
-            # AKAZE失敗時はORBで再試行
-            if not result['success'] and result.get('retry_recommended', False):
-                return self._align_orb(base_gray, target_gray, base_mask)
-            return result
-    
+        return self._align_orb(base_gray, target_gray, base_mask)
+
     def _to_grayscale(self, image: np.ndarray) -> np.ndarray:
         """グレースケール変換"""
         if len(image.shape) == 3:
             return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         return image
     
-    def _align_akaze(self, base_gray: np.ndarray,
-                     target_gray: np.ndarray,
-                     base_mask: Optional[np.ndarray] = None) -> dict:
-        """AKAZEで位置合わせ"""
-        try:
-            # AKAZE検出器
-            akaze = cv2.AKAZE_create(
-                descriptor_type=cv2.AKAZE_DESCRIPTOR_MLDB,
-                descriptor_size=0,
-                descriptor_channels=3,
-                threshold=self.config.akaze_threshold,
-                nOctaves=self.config.akaze_n_octaves,
-                nOctaveLayers=self.config.akaze_n_octave_layers,
-                diffusivity=cv2.DIFF_PM_G2
-            )
-
-            # 特徴点検出（baseのみマスク適用、targetは全体から検出）
-            kp1, des1 = akaze.detectAndCompute(base_gray, base_mask)
-            kp2, des2 = akaze.detectAndCompute(target_gray, None)
-            
-            if des1 is None or des2 is None:
-                return self._error_result("特徴点検出失敗")
-            
-            if len(kp1) < self.config.min_inliers or len(kp2) < self.config.min_inliers:
-                return self._error_result("特徴点が不足")
-            
-            # マッチング（KNN + 比率テスト）
-            # AKAZE(MLDB)はバイナリ記述子のためHamming距離を使用
-            matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
-            matches = matcher.knnMatch(des1, des2, k=2)
-            
-            # 良いマッチを選択（Lowe's ratio test）
-            good_matches = []
-            for m_n in matches:
-                if len(m_n) == 2:
-                    m, n = m_n
-                    if m.distance < self.config.knn_ratio * n.distance:
-                        good_matches.append(m)
-            
-            if len(good_matches) < self.config.min_inliers:
-                return self._error_result("良いマッチが不足", retry_recommended=True)
-            
-            # 変換行列推定
-            return self._estimate_transform(kp1, kp2, good_matches, "AKAZE")
-            
-        except Exception as e:
-            return self._error_result(f"AKAZEエラー: {str(e)}", retry_recommended=True)
-    
     def _align_orb(self, base_gray: np.ndarray,
                    target_gray: np.ndarray,
                    base_mask: Optional[np.ndarray] = None) -> dict:
-        """ORBで位置合わせ（フォールバック）"""
+        """ORBで位置合わせ"""
         try:
             # ORB検出器
             orb = cv2.ORB_create(

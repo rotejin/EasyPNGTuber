@@ -57,6 +57,7 @@ class EngineTest(unittest.TestCase):
             result = aligner.align(base, target)
             self.assertTrue(result["success"], result.get("error_message"))
             self.assertEqual(result["matrix"].shape, (2, 3))
+            self.assertEqual(result["method"], "ORB")
             moved, valid = aligner.apply_transform_with_mask(target, result["matrix"])
             self.assertEqual(moved.shape, target.shape)
             self.assertEqual(valid.shape, target.shape[:2])
@@ -76,6 +77,21 @@ class EngineTest(unittest.TestCase):
         # target -> base の変換なので、ずらした量の逆が出る
         self.assertAlmostEqual(float(result["matrix"][0, 2]), -6.0, delta=1.0)
         self.assertAlmostEqual(float(result["matrix"][1, 2]), 4.0, delta=1.0)
+
+    def test_align_with_a_base_mask(self):
+        base, _, eyes_closed, _ = quadrants(self.sheet)
+        mask = np.zeros(base.shape[:2], dtype=np.uint8)
+        mask[100:400, 60:340] = 255
+        result = Aligner().align(base, eyes_closed, base_mask=mask)
+        self.assertTrue(result["success"], result.get("error_message"))
+
+    def test_align_reports_failure_instead_of_raising(self):
+        base = quadrants(self.sheet)[0]
+        blank = np.full_like(base, 255)
+        result = Aligner().align(base, blank)
+        self.assertFalse(result["success"])
+        self.assertIsNone(result["matrix"])
+        self.assertTrue(result["error_message"])
 
     def test_feather_mask(self):
         mask = np.zeros((64, 64), dtype=np.uint8)
