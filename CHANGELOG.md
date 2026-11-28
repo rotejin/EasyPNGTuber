@@ -15,6 +15,12 @@ The bundled sample image (Tomari, `sample/tomari_sample.png`) is not covered by 
 
 Fixed in Parts Mixer: changing the base image silently cleared both the eye and mouth masks and their undo history, and changing the eye or mouth source (including "auto-select low-score sources") cleared that mask. The masks and their history are now kept (all pieces are aligned to the same size, so the eyes and mouth stay in the same place). Parts Mixer and Mask Composer now ask before re-running "slice & align" when a mask has been drawn on the current results. Added tests for both.
 
+- Parts Mixer・Mask Composer: **位置合わせの処理中に窓を閉じると、アプリの終わりに落ちていた**のを直した（「キャンセル」を押して、その 1 枚が終わる前に閉じた時など。Windows では終了コード 0xC0000409。画面では、ふつうに閉じたように見えていました）。今は、いま処理している 1 枚が終わるのを待ってから閉じます。
+- 最後の 1 枚の処理中に押した「キャンセル」が無視され、結果が出ていたのを直した。
+- この 2 つを見張るテスト（`tests/test_close_while_aligning.py`）を足した。
+
+Fixed in Parts Mixer and Mask Composer: closing the window while "slice & align" was running (for example, right after pressing "Cancel") crashed the app as it exited (exit code 0xC0000409 on Windows; the window seemed to close normally). The window now waits for the piece being aligned to finish. Pressing "Cancel" while the last piece was being aligned was ignored; it now cancels. Added tests for both.
+
 ## [1.1.0] - 2026-11-28
 
 ### 直した不具合（Parts Mixer）

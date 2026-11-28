@@ -669,7 +669,7 @@ class PartsMixerWindow(QMainWindow):
         grid_size = self.combo_grid.currentData()
         self.worker = SliceAlignWorker(self.source_image, self.current_job_id, grid_size)
         self.worker.progress.connect(self._on_progress)
-        self.worker.finished.connect(self._on_process_finished)
+        self.worker.completed.connect(self._on_process_finished)
         self.worker.error.connect(self._on_process_error)
         self.worker.start()
 
@@ -1223,6 +1223,11 @@ class PartsMixerWindow(QMainWindow):
         self.settings.setValue('save/trim_margin', self.spin_trim_margin.value())
 
     def closeEvent(self, event):
+        # 位置合わせの処理中なら、止まるまで待つ（待たずに閉じると、アプリの終わりに落ちる）
+        if self.worker is not None:
+            self.worker.stop_and_wait()
+        if hasattr(self, 'progress') and self.progress.isVisible():
+            self.progress.close()
         self._save_settings()
         super().closeEvent(event)
 
