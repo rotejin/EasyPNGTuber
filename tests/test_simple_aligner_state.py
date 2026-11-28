@@ -89,6 +89,25 @@ class SimpleAlignerStateTest(unittest.TestCase):
         self.assertIn("未実行: 0/2", window.lbl_status_summary.text())
         self.assertIn("やり直して", window.statusBar().currentMessage())
 
+    def test_reopening_the_same_base_keeps_the_results(self):
+        # 同じ画像を開き直しただけなら、座標の基準は変わらないので、結果も領域も残す
+        # （Codex のレビューの指摘。別の名前の写しでも、中身が同じなら同じ扱い）
+        import shutil
+
+        self.align_all()
+        self.window._on_roi_selected(10, 20, 200, 300)
+        results = [item.aligned_image for item in self.window.images]
+        copy = str(self.folder / "same_as_piece0.png")
+        shutil.copyfile(self.paths[0], copy)
+        for path in (self.paths[0], copy):
+            self.open_base(path)
+            kept = [item.aligned_image is result for item, result in zip(self.window.images, results)]
+            self.assertEqual(kept, [True, True], "位置合わせの結果が消えた")
+            self.assertEqual(self.window.roi, (10, 20, 200, 300))
+            self.assertEqual(self.window.lbl_base.text(), Path(path).name)
+        texts = [self.window.image_list.item(i).text() for i in range(self.window.image_list.count())]
+        self.assertTrue(all(text.startswith("✓") for text in texts), texts)
+
     def test_saving_after_changing_the_base_does_not_mix_old_results(self):
         self.align_all()
         self.open_base(self.paths[3])

@@ -551,12 +551,18 @@ class SimpleAlignerWindow(QMainWindow):
         """
         old_size = None if self.base_image is None else self.base_image.shape[:2]
         had_results = any(item.aligned_image is not None for item in self.images)
+        # 今のベースと中身まで同じ画像を開き直しただけなら、座標の基準は変わらないので、
+        # 結果も位置合わせ領域もそのまま使える（消さない）
+        same_as_before = (self.base_image is not None and self.base_image.shape == image.shape
+                          and np.array_equal(self.base_image, image))
 
         self.base_image = image
         self.base_path = path
         self._last_base_dir = str(Path(path).parent)
         self.lbl_base.setText(Path(path).name)
         self.lbl_base.setStyleSheet("color: #4ade80;")
+        if same_as_before:
+            return
 
         if self.roi is not None and old_size != image.shape[:2]:
             self._clear_roi()
