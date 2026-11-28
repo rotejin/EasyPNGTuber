@@ -658,6 +658,8 @@ class PartsMixerWindow(QMainWindow):
     def _execute_process(self):
         if self.source_image is None:
             return
+        if not self._confirm_rerun_clears_masks():
+            return
 
         self.progress = QProgressDialog('処理中...', 'キャンセル', 0, 100, self)
         self.progress.setWindowModality(Qt.WindowModality.WindowModal)
@@ -674,6 +676,23 @@ class PartsMixerWindow(QMainWindow):
         self.progress.canceled.connect(self._on_cancel)
         self.btn_process.setEnabled(False)
         self.combo_grid.setEnabled(False)
+
+    def _confirm_rerun_clears_masks(self) -> bool:
+        """処理済みの結果にマスクを描いてあれば、やり直す前に確かめる。
+
+        新しい画像の読み込み・分割サイズの変更のあとは、結果がもう捨てられているので聞かない。
+        """
+        if not self.items:
+            return True
+        if not (self.eye_canvas.has_mask() or self.mouth_canvas.has_mask()):
+            return True
+        reply = QMessageBox.question(
+            self, '確認',
+            '分割＆位置合わせをやり直すと、描いた目・口のマスクがクリアされます。\n続行しますか？',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        return reply == QMessageBox.StandardButton.Yes
 
     def _on_progress(self, value: int, message: str):
         if hasattr(self, 'progress'):
@@ -855,7 +874,9 @@ class PartsMixerWindow(QMainWindow):
         data = self.combo_base.currentData()
         if data is not None:
             self.base_index = data
-            self._update_canvases()
+            # ベースは、目・口のキャンバスに重ねて見せるだけなので、そこだけ差し替える。
+            # 描いたマスクと Undo の履歴は残す。
+            self._update_overlays()
             self._schedule_preview_update()
 
     def _on_eye_source_changed(self, index: int):
@@ -864,7 +885,8 @@ class PartsMixerWindow(QMainWindow):
         data = self.combo_eye.currentData()
         if data is not None:
             self.eye_source_index = data
-            self._update_eye_canvas()
+            # どのコマも同じ大きさに位置合わせ済みで、目の位置も同じなので、マスクは残す
+            self._update_eye_canvas(keep_mask=True)
             self._schedule_preview_update()
 
     def _on_mouth_source_changed(self, index: int):
@@ -873,38 +895,46 @@ class PartsMixerWindow(QMainWindow):
         data = self.combo_mouth.currentData()
         if data is not None:
             self.mouth_source_index = data
-            self._update_mouth_canvas()
+            self._update_mouth_canvas(keep_mask=True)
             self._schedule_preview_update()
 
     # === キャンバス更新 ===
 
     def _update_canvases(self):
-        """両キャンバスを更新"""
+        """両キャンバスを作り直す（マスクと Undo の履歴は消える）"""
         self._update_eye_canvas()
         self._update_mouth_canvas()
 
-    def _update_eye_canvas(self):
-        """目キャンバスを更新"""
+    def _update_overlays(self):
+        """両キャンバスに重ねて見せるベースだけを差し替える（マスクと履歴は残す）"""
+        if not self.items or self.base_index >= len(self.items):
+            return
+        base_image = self.items[self.base_index].aligned_image
+        self.eye_canvas.set_overlay_image(base_image)
+        self.mouth_canvas.set_overlay_image(base_image)
+
+    def _update_eye_canvas(self, keep_mask: bool = False):
+        """目キャンバスを更新（keep_mask=True なら、描いたマスクと履歴を残す）"""
         if not self.items:
             return
 
         if self.eye_source_index < len(self.items):
             eye_image = self.items[self.eye_source_index].aligned_image
-            self.eye_canvas.set_image(eye_image)
+            self.eye_canvas.set_image(eye_image, keep_mask=keep_mask)
 
         if self.base_index < len(self.items):
             base_image = self.items[self.base_index].aligned_image
             self.eye_canvas.set_overlay_image(base_image)
             self.eye_canvas.set_overlay_opacity(self.slider_eye_overlay.value() / 100.0)
 
-    def _update_mouth_canvas(self):
-        """口キャンバスを更新"""
+    def _update_mouth_canvas(self, keep_mask: bool = False):
+        """口キャンバスを更新（keep_mask=True なら、描いたマスクと履歴を残す）"""
         if not self.items:
             return
 
         if self.mouth_source_index < len(self.items):
             mouth_image = self.items[self.mouth_source_index].aligned_image
-            self.mouth_canvas.set_image(mouth_image)
+            self.mouth_canvas.set_image(mouth_image, keep_mask=keep_mask)
 
         if self.base_index < len(self.items):
             base_image = self.items[self.base_index].aligned_image

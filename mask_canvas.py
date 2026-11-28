@@ -49,20 +49,23 @@ class MaskCanvas(QWidget):
         self.setCursor(Qt.CrossCursor)
         self.setMouseTracking(True)  # マウス移動を常に追跡
 
-    def set_image(self, image: np.ndarray):
+    def set_image(self, image: np.ndarray, keep_mask: bool = False):
         """ベース画像を設定
 
         Args:
             image: BGRA画像
+            keep_mask: True なら、今のマスクと Undo/Redo の履歴を残す
+                （大きさが同じ時だけ。違う時は、False と同じく消す）
         """
         self.base_image = image.copy()
         h, w = image.shape[:2]
 
-        # マスクを初期化（黒=透明）
-        self.mask = np.zeros((h, w), dtype=np.uint8)
+        if not (keep_mask and self.mask is not None and self.mask.shape == (h, w)):
+            # マスクを初期化（黒=透明）
+            self.mask = np.zeros((h, w), dtype=np.uint8)
 
-        # 履歴をクリア
-        self.clear_history()
+            # 履歴をクリア
+            self.clear_history()
 
         # 画像サイズに応じて履歴上限を動的調整
         self._adjust_history_limit(h, w)
@@ -91,6 +94,10 @@ class MaskCanvas(QWidget):
         if self.mask is None:
             return None
         return self.mask.copy()
+
+    def has_mask(self) -> bool:
+        """マスクが少しでも描いてあるか"""
+        return self.mask is not None and bool(self.mask.any())
 
     def clear_mask(self):
         """マスクをクリア"""
