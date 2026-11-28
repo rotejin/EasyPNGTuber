@@ -40,6 +40,12 @@ Fixed: "save all" in SimpleAligner and Mask Composer overwrote existing files wi
 
 16-bit PNG files (as written by painting software) are now converted to 8 bits when loaded, in all four tools; before, their colours broke, those without alpha became almost transparent, and alignment silently failed. Empty or broken image files are now treated as unreadable instead of raising an OpenCV error. SimpleAligner now converts grayscale images to colour (a grayscale base with a colour difference that has alpha stopped the preview and the alignment), offers WebP in its file dialogs, and reports images it cannot read; a base image that cannot be read keeps the previous base. Added tests.
 
+- **SimpleAligner でベース画像を替えた時、前のベースで位置合わせした結果が残っていた**のを直した。そのまま一括保存すると、新しいベースと、前のベースに合わせた差分が混ざって出ていました。今は結果を消して「未実行」に戻します（入れた差分画像は残ります）。位置合わせ領域は、大きさが変わった時だけ消します（前は残っていて、新しいベースが小さいと、領域が画像の外になって位置合わせが全部失敗しました）。
+- SimpleAligner: 「低スコアのみ再試行」の後、選んでいる画像のプレビューを描き直すようにした。ベースを読んで画面に合わせた時、倍率の表示を合わせた。位置合わせ領域を画像の端の外まで引いた時の大きさと位置を直した（「小さすぎる」の確認を、画像の範囲で切ってから行う）。「要調整」の数を、「低スコアのみ再試行」の対象と同じ基準で数えるようにした。
+- これらを見張るテスト（`tests/test_simple_aligner_state.py`）を足した。
+
+Fixed in SimpleAligner: after changing the base image, the results aligned to the previous base were kept, and "save all" mixed them with the new base. They are now cleared (the difference images stay in the list); the alignment region is cleared only when the size changes (before, it stayed and could fall outside a smaller base, so every alignment failed). The preview is redrawn after "retry low scores only", the zoom label shows the fitted scale after loading a base, a region dragged past the edges of the image is clipped before its size is checked, and the "needs adjustment" count uses the same rule as "retry low scores only". Added tests.
+
 ## [1.1.0] - 2026-11-28
 
 ### 直した不具合（Parts Mixer）
