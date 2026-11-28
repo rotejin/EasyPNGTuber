@@ -35,6 +35,20 @@ from cv2_utils import (
 )
 from mask_composer import SliceAlignWorker, SliceItem
 
+# 4 パターンの並び。プレビューのラベル（QuadPreviewWidget）、保存ファイル名、
+# 画像を作る順（_generate_4_patterns）は、どれもこの順にそろえる。
+PATTERN_NAMES = (
+    'eyeOFF_mouthOFF',
+    'eyeON_mouthOFF',
+    'eyeOFF_mouthON',
+    'eyeON_mouthON',
+)
+
+# 2x2 の表情シートでの、目ソース・口ソースの初期値（0=左上, 1=右上, 2=左下, 3=右下）。
+# README のプロンプトで作るシートは、左下が「目だけ違う」、右上が「口だけ違う」。
+DEFAULT_EYE_SOURCE_INDEX = 2
+DEFAULT_MOUTH_SOURCE_INDEX = 1
+
 
 class MaskCanvasWithOverlay(MaskCanvas):
     """オーバーレイ表示機能付きマスクキャンバス
@@ -198,8 +212,8 @@ class PartsMixerWindow(QMainWindow):
 
         # 選択インデックス
         self.base_index: int = 0
-        self.eye_source_index: int = 1
-        self.mouth_source_index: int = 2
+        self.eye_source_index: int = DEFAULT_EYE_SOURCE_INDEX
+        self.mouth_source_index: int = DEFAULT_MOUTH_SOURCE_INDEX
 
         # 生成パターン
         self.generated_patterns: List[np.ndarray] = []
@@ -820,13 +834,20 @@ class PartsMixerWindow(QMainWindow):
             combo.blockSignals(False)
 
         # デフォルト選択
+        # README のプロンプトで作る 2x2 の表情シートは、左上=そのまま、右上=口だけ違う、
+        # 左下=目だけ違う、右下=両方違う。目ソースは左下、口ソースは右上を選んでおく。
+        if grid_size == 2:
+            eye_default, mouth_default = DEFAULT_EYE_SOURCE_INDEX, DEFAULT_MOUTH_SOURCE_INDEX
+        else:
+            eye_default, mouth_default = min(1, total - 1), min(2, total - 1)
+
         self.combo_base.setCurrentIndex(0)
-        self.combo_eye.setCurrentIndex(min(1, total - 1))
-        self.combo_mouth.setCurrentIndex(min(2, total - 1))
+        self.combo_eye.setCurrentIndex(eye_default)
+        self.combo_mouth.setCurrentIndex(mouth_default)
 
         self.base_index = 0
-        self.eye_source_index = min(1, total - 1)
-        self.mouth_source_index = min(2, total - 1)
+        self.eye_source_index = eye_default
+        self.mouth_source_index = mouth_default
 
     def _on_base_changed(self, index: int):
         if index < 0:
@@ -1002,8 +1023,10 @@ class PartsMixerWindow(QMainWindow):
 
         patterns = []
 
-        for eye_on in [False, True]:
-            for mouth_on in [False, True]:
+        # 並びは、プレビューのラベルと保存ファイル名（PATTERN_NAMES）の順にそろえる:
+        # 目OFF口OFF → 目ON口OFF → 目OFF口ON → 目ON口ON
+        for mouth_on in [False, True]:
+            for eye_on in [False, True]:
                 result = base_image.copy()
 
                 if eye_on and masked_eye is not None:
@@ -1097,12 +1120,7 @@ class PartsMixerWindow(QMainWindow):
             return
 
         # 既存ファイルチェック
-        names = [
-            f'{base_name}_eyeOFF_mouthOFF.png',
-            f'{base_name}_eyeON_mouthOFF.png',
-            f'{base_name}_eyeOFF_mouthON.png',
-            f'{base_name}_eyeON_mouthON.png'
-        ]
+        names = [f'{base_name}_{pattern}.png' for pattern in PATTERN_NAMES]
 
         existing = [n for n in names if (output_path / n).exists()]
         if existing:

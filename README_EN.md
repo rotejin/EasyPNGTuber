@@ -14,6 +14,11 @@ A tool for easily creating expression difference images for PNGTubers.
 
 ---
 
+## Updates (2026-11-28)
+
+- **Fixed a bug in Parts Mixer.** The "eyes ON / mouth OFF" and "eyes OFF / mouth ON" images were swapped, both in the preview and in the saved files. **In files saved with earlier versions, `_eyeON_mouthOFF.png` and `_eyeOFF_mouthON.png` have each other's contents.** If you use them, swap the two names or save again.
+- After alignment, the default sources now match the expression sheet made with the prompt below (eyes: bottom left, mouth: top right).
+
 ## Updates (2026-02-08)
 
 - Added **auto-trimming for alignment borders**.  
