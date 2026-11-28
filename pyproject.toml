@@ -1,6 +1,6 @@
 [project]
 name = "easy-pngtuber"
-version = "1.0.0"
+version = "1.1.0"
 description = "AI生成画像の位置合わせと差分抽出ツール集"
 readme = "README.md"
 license = {text = "MIT"}

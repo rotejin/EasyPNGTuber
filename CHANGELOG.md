@@ -3,7 +3,7 @@
 このプロジェクトの主な変更を記録します。
 All notable changes to this project are recorded here.
 
-## 2026-11-28
+## [1.1.0] - 2026-11-28
 
 ### 直した不具合（Parts Mixer）
 
@@ -29,13 +29,15 @@ Alignment has in practice always used ORB: the AKAZE path failed on every call s
 
 Updated dependencies (PySide6 6.12.0, NumPy 2.5.5, OpenCV 5.1), added smoke tests, CI on Windows and Linux with a vulnerability check, Dependabot, and the security, support and contributing guides with issue and pull request templates.
 
-## 2026-02-08
+## 2026-02-08（1.0.0 のあとの更新）
 
 - 位置合わせで生じた端の空白を、保存のときに自動でトリミングする機能を追加（`mask_composer.py`・`parts_mixer.py`・`simple_aligner_app.py`）。
 - 位置合わせのスコアと成功率の表示、スコアの低い画像をやり直す導線、ツールの設定の自動保存を追加。
 
 Added auto-trimming of alignment borders when saving, alignment status with scores, a re-tuning flow for low-score images, and saved tool settings.
 
-## 2026-01-31
+## 1.0.0 - 2026-01-31
 
 - 最初の公開版。 / First public release.
+
+[1.1.0]: https://github.com/rotejin/EasyPNGTuber/releases/tag/v1.1.0
