@@ -38,6 +38,36 @@ def changed(image, base, area):
     return int((np.abs(a - b).max(axis=2) > 40).sum())
 
 
+def wait_until_processed(window, app):
+    """「分割＆位置合わせ」の処理（別スレッド）が終わり、結果が窓に届くまで待つ。"""
+    deadline = time.time() + 120
+    while window.worker is not None and window.worker.isRunning() and time.time() < deadline:
+        app.processEvents()
+        time.sleep(0.02)
+    for _ in range(20):
+        app.processEvents()
+    assert window.worker is None or not window.worker.isRunning(), "位置合わせが終わりませんでした"
+
+
+def stroke(canvas, area):
+    """マウスで、area の高さの真ん中を、左から右へ 1 回なぞる（押す → 動かす → 離す）。"""
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+
+    y1, y2, x1, x2 = area
+    y = (y1 + y2) // 2
+    zoom = canvas.zoom_level
+
+    def event(kind, x, buttons):
+        point = QPointF(x * zoom, y * zoom)
+        return QMouseEvent(kind, point, point, Qt.MouseButton.LeftButton, buttons, Qt.KeyboardModifier.NoModifier)
+
+    left = Qt.MouseButton.LeftButton
+    canvas.mousePressEvent(event(QEvent.Type.MouseButtonPress, x1, left))
+    canvas.mouseMoveEvent(event(QEvent.Type.MouseMove, x2, left))
+    canvas.mouseReleaseEvent(event(QEvent.Type.MouseButtonRelease, x2, Qt.MouseButton.NoButton))
+
+
 class PartsMixerTest(unittest.TestCase):
 
     @classmethod
@@ -62,12 +92,7 @@ class PartsMixerTest(unittest.TestCase):
         assert cls.window.settings.format() == QSettings.Format.IniFormat
         cls.window._load_image(str(SAMPLE))
         cls.window._execute_process()
-        deadline = time.time() + 120
-        while not cls.window.items and time.time() < deadline:
-            cls.app.processEvents()
-            time.sleep(0.02)
-        for _ in range(20):
-            cls.app.processEvents()
+        wait_until_processed(cls.window, cls.app)
         assert cls.window.items, "位置合わせが終わりませんでした"
 
         # 初期値の割り当てのまま、目と口の辺りにマスクを置いて、4 パターンを作る
@@ -150,6 +175,143 @@ class PartsMixerTest(unittest.TestCase):
     def test_preview_labels_are_in_the_same_order(self):
         labels = self.window.quad_preview._labels
         self.assertEqual(labels, ["目OFF 口OFF", "目ON 口OFF", "目OFF 口ON", "目ON 口ON"])
+
+
+class MaskKeepingTest(unittest.TestCase):
+    """描いた目・口のマスクが、ベースやソースを選び直しても消えない。
+
+    前は、ベースを変えると、目・口の両方のマスクと Undo の履歴が、何も言わずに消えていた。
+    ソースを変えた時（「低スコア候補を自動選択」も）は、変えた側が消えていた。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+
+        import parts_mixer
+
+        cls.parts_mixer = parts_mixer
+        cls.settings_folder = tempfile.TemporaryDirectory()
+        cls.app = QApplication.instance() or QApplication([])
+
+        def temporary_settings(organization, application):
+            path = os.path.join(cls.settings_folder.name, organization + "-" + application + ".ini")
+            return QSettings(path, QSettings.Format.IniFormat)
+
+        cls.patch = mock.patch.object(parts_mixer, "QSettings", temporary_settings)
+        cls.patch.start()
+
+        cls.window = parts_mixer.PartsMixerWindow()
+        assert cls.window.settings.format() == QSettings.Format.IniFormat
+        cls.window._load_image(str(SAMPLE))
+        cls.window._execute_process()
+        wait_until_processed(cls.window, cls.app)
+        assert cls.window.items, "位置合わせが終わりませんでした"
+
+    @classmethod
+    def tearDownClass(cls):
+        wait_until_processed(cls.window, cls.app)
+        cls.window.close()
+        cls.app.processEvents()
+        cls.patch.stop()
+        cls.settings_folder.cleanup()
+
+    def setUp(self):
+        # 位置合わせの直後と同じ、初期の割り当て・マスクなしに戻してから、目と口を 1 回ずつなぞる
+        self.window._update_combos()
+        self.window._update_canvases()
+        stroke(self.window.eye_canvas, EYE_AREA)
+        stroke(self.window.mouth_canvas, MOUTH_AREA)
+        self.eye_mask = self.window.eye_canvas.get_mask()
+        self.mouth_mask = self.window.mouth_canvas.get_mask()
+        assert self.eye_mask.any() and self.mouth_mask.any(), "マスクを描けませんでした"
+
+    def tearDown(self):
+        # 処理を始めたテスト（失敗した時も）のあとは、終わるまで待つ。
+        # 待たずに次の処理を始めると、動いているスレッドが壊されて、テストごと落ちる。
+        wait_until_processed(self.window, self.app)
+
+    def assertMasksKept(self):
+        self.assertTrue(np.array_equal(self.window.eye_canvas.mask, self.eye_mask), "目のマスクが変わった")
+        self.assertTrue(np.array_equal(self.window.mouth_canvas.mask, self.mouth_mask), "口のマスクが変わった")
+        self.assertEqual(len(self.window.eye_canvas._history), 1, "目の Undo の履歴が変わった")
+        self.assertEqual(len(self.window.mouth_canvas._history), 1, "口の Undo の履歴が変わった")
+
+    def test_changing_the_base_keeps_both_masks_and_their_history(self):
+        self.window.combo_base.setCurrentIndex(3)
+        self.assertEqual(self.window.base_index, 3)
+        self.assertMasksKept()
+
+    def test_undo_still_works_after_changing_the_base(self):
+        self.window.combo_base.setCurrentIndex(3)
+        self.assertTrue(self.window.eye_canvas.undo())
+        self.assertFalse(self.window.eye_canvas.has_mask())  # なぞる前（マスクなし）に戻る
+        self.assertTrue(self.window.eye_canvas.redo())
+        self.assertTrue(np.array_equal(self.window.eye_canvas.mask, self.eye_mask))
+
+    def test_changing_the_base_replaces_only_the_overlay(self):
+        items = self.window.items
+        self.window.combo_base.setCurrentIndex(3)
+        for canvas, source in ((self.window.eye_canvas, 2), (self.window.mouth_canvas, 1)):
+            self.assertTrue(np.array_equal(canvas._overlay_image, items[3].aligned_image))
+            self.assertTrue(np.array_equal(canvas.base_image, items[source].aligned_image))
+
+    def test_the_four_patterns_use_the_new_base(self):
+        self.window.combo_base.setCurrentIndex(3)
+        self.window._do_update_previews()
+        self.assertTrue(np.array_equal(self.window.generated_patterns[0], self.window.items[3].aligned_image))
+
+    def test_changing_the_eye_source_keeps_its_mask(self):
+        self.window.combo_eye.setCurrentIndex(3)
+        self.assertEqual(self.window.eye_source_index, 3)
+        self.assertTrue(np.array_equal(self.window.eye_canvas.base_image, self.window.items[3].aligned_image))
+        self.assertMasksKept()
+
+    def test_changing_the_mouth_source_keeps_its_mask(self):
+        self.window.combo_mouth.setCurrentIndex(3)
+        self.assertEqual(self.window.mouth_source_index, 3)
+        self.assertTrue(np.array_equal(self.window.mouth_canvas.base_image, self.window.items[3].aligned_image))
+        self.assertMasksKept()
+
+    def test_auto_select_of_low_score_sources_keeps_the_masks(self):
+        before = (self.window.eye_source_index, self.window.mouth_source_index)
+        self.window._auto_select_low_score_sources()
+        self.assertNotEqual((self.window.eye_source_index, self.window.mouth_source_index), before)
+        self.assertMasksKept()
+
+    def test_rerun_asks_first_and_keeps_the_masks_when_declined(self):
+        mixer = self.parts_mixer
+        worker, items = self.window.worker, self.window.items
+        with mock.patch.object(mixer.QMessageBox, "question", return_value=mixer.QMessageBox.StandardButton.No) as question:
+            self.window._execute_process()
+        question.assert_called_once()
+        self.assertIn("マスク", question.call_args.args[2])
+        self.assertIs(self.window.worker, worker)  # 処理は始まっていない
+        self.assertIs(self.window.items, items)
+        self.assertMasksKept()
+
+    def test_rerun_clears_the_masks_when_accepted(self):
+        mixer = self.parts_mixer
+        worker = self.window.worker
+        with mock.patch.object(mixer.QMessageBox, "question", return_value=mixer.QMessageBox.StandardButton.Yes) as question:
+            self.window._execute_process()
+        question.assert_called_once()
+        self.assertIsNot(self.window.worker, worker)
+        wait_until_processed(self.window, self.app)
+        self.assertEqual(len(self.window.items), 4)
+        self.assertFalse(self.window.eye_canvas.has_mask())
+        self.assertFalse(self.window.mouth_canvas.has_mask())
+
+    def test_rerun_without_masks_does_not_ask(self):
+        self.window.eye_canvas.clear_mask()
+        self.window.mouth_canvas.clear_mask()
+        mixer = self.parts_mixer
+        with mock.patch.object(mixer.QMessageBox, "question") as question:
+            self.window._execute_process()
+        question.assert_not_called()
+        wait_until_processed(self.window, self.app)
+        self.assertEqual(len(self.window.items), 4)
 
 
 if __name__ == "__main__":

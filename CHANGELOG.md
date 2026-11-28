@@ -9,6 +9,12 @@ All notable changes to this project are recorded here.
 
 The bundled sample image (Tomari, `sample/tomari_sample.png`) is not covered by the MIT License; its terms are in ASSETS.md. The license section of the README now separates the code from the sample image.
 
+- **Parts Mixer で、描いた目・口のマスクが、何も言わずに消えることがあった**のを直した。ベース画像を変えると、目と口の両方のマスクと「戻す」の履歴が消えていました。目ソース・口ソースを変えた時と「低スコア候補を自動選択」でも、変えた側が消えていました。今は、どれもマスクと履歴を残します（どのコマも同じ大きさに位置合わせ済みで、目や口の位置は同じです）。
+- Parts Mixer・Mask Composer: 処理済みの結果にマスクを描いたあと、「分割＆位置合わせ」をやり直す時は、マスクが消えることを先に確かめるようにした。
+- この 2 つを見張るテスト（`tests/test_parts_mixer.py`・`tests/test_mask_composer.py`）を足した。
+
+Fixed in Parts Mixer: changing the base image silently cleared both the eye and mouth masks and their undo history, and changing the eye or mouth source (including "auto-select low-score sources") cleared that mask. The masks and their history are now kept (all pieces are aligned to the same size, so the eyes and mouth stay in the same place). Parts Mixer and Mask Composer now ask before re-running "slice & align" when a mask has been drawn on the current results. Added tests for both.
+
 ## [1.1.0] - 2026-11-28
 
 ### 直した不具合（Parts Mixer）

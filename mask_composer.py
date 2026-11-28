@@ -697,6 +697,8 @@ class MaskComposerWindow(QMainWindow):
     def _execute_process(self):
         if self.source_image is None:
             return
+        if not self._confirm_rerun_clears_mask():
+            return
 
         self.progress = QProgressDialog('処理中...', 'キャンセル', 0, 100, self)
         self.progress.setWindowModality(Qt.WindowModality.WindowModal)
@@ -715,6 +717,21 @@ class MaskComposerWindow(QMainWindow):
         self.combo_grid.setEnabled(False)  # Disable grid change during processing
         self.lbl_status.setText('処理中...')
         self.lbl_status.setStyleSheet('color: #60a5fa;')
+
+    def _confirm_rerun_clears_mask(self) -> bool:
+        """処理済みの結果にマスクを描いてあれば、やり直す前に確かめる。
+
+        新しい画像の読み込み・分割サイズの変更のあとは、結果がもう捨てられているので聞かない。
+        """
+        if not self.items or not self.mask_canvas.has_mask():
+            return True
+        reply = QMessageBox.question(
+            self, '確認',
+            '分割＆位置合わせをやり直すと、描画中のマスクがクリアされます。\n続行しますか？',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        return reply == QMessageBox.StandardButton.Yes
 
     def _on_progress(self, value: int, message: str):
         if hasattr(self, 'progress'):
