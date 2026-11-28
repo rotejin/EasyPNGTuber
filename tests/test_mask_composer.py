@@ -7,6 +7,7 @@
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -19,7 +20,35 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import numpy as np  # noqa: E402
 
-from test_parts_mixer import EYE_AREA, SAMPLE, stroke, wait_until_processed  # noqa: E402
+from test_parts_mixer import EYE_AREA, MOUTH_AREA, SAMPLE, changed, stroke, wait_until_processed  # noqa: E402
+
+
+def settle(app, seconds=0.5):
+    """しばらく（プレビューの作り直しの待ち時間 200ms より長く）、Qt のイベントを回す。"""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+
+
+def drag(canvas, area, moves):
+    """マウスで、area の高さの真ん中を、moves 回に分けて左から右へなぞる。"""
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+
+    y1, y2, x1, x2 = area
+    y = (y1 + y2) // 2
+    zoom = canvas.zoom_level
+
+    def event(kind, x, button, buttons):
+        point = QPointF(x * zoom, y * zoom)
+        return QMouseEvent(kind, point, point, button, buttons, Qt.KeyboardModifier.NoModifier)
+
+    left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+    canvas.mousePressEvent(event(QEvent.Type.MouseButtonPress, x1, left, left))
+    for i in range(1, moves + 1):
+        canvas.mouseMoveEvent(event(QEvent.Type.MouseMove, x1 + (x2 - x1) * i // moves, none, left))
+    canvas.mouseReleaseEvent(event(QEvent.Type.MouseButtonRelease, x2, left, none))
 
 
 class MaskCanvasKeepMaskTest(unittest.TestCase):
@@ -136,6 +165,160 @@ class MaskComposerRerunTest(unittest.TestCase):
         question.assert_not_called()
         wait_until_processed(self.window, self.app)
         self.assertEqual(len(self.window.items), 4)
+
+
+class MaskComposerPreviewTest(unittest.TestCase):
+    """描いている間はプレビューを作り直さず、手を止めてから 1 回だけ作り直す。
+
+    前は、マウスが動くたびに、全部の差分を合成し直していた（サンプルの大きさで 1 回 約 0.2 秒、
+    1 コマ 1024px の 3x3 なら 約 2 秒）ので、描く線が遅れた。戻す・やり直し・クリアでは、
+    2 回ずつ作り直していた。
+    作り直した回数は、差分ごとに 1 回呼ばれる合成（compositor.composite）の回数で数える。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+
+        import mask_composer
+
+        cls.mask_composer = mask_composer
+        cls.settings_folder = tempfile.TemporaryDirectory()
+        cls.app = QApplication.instance() or QApplication([])
+
+        def temporary_settings(organization, application):
+            path = os.path.join(cls.settings_folder.name, organization + "-" + application + ".ini")
+            return QSettings(path, QSettings.Format.IniFormat)
+
+        cls.patch = mock.patch.object(mask_composer, "QSettings", temporary_settings)
+        cls.patch.start()
+
+        cls.window = mask_composer.MaskComposerWindow()
+        assert cls.window.settings.format() == QSettings.Format.IniFormat
+        cls.window._load_image(str(SAMPLE))
+        cls.window._execute_process()
+        wait_until_processed(cls.window, cls.app)
+        assert cls.window.items, "位置合わせが終わりませんでした"
+
+    @classmethod
+    def tearDownClass(cls):
+        wait_until_processed(cls.window, cls.app)
+        cls.window.close()
+        cls.app.processEvents()
+        cls.patch.stop()
+        cls.settings_folder.cleanup()
+
+    def setUp(self):
+        window = self.window
+        window.tab_preview.setCurrentIndex(1)  # 差分1（右上 = 口だけ違う）
+        window.check_auto_trim.setChecked(False)
+        window.mask_canvas.clear_mask()
+        window.mask_canvas.clear_history()
+        window._flush_previews()
+        settle(self.app)
+
+        composite = window.compositor.composite
+        self.calls = []
+
+        def counting_composite(*args, **kwargs):
+            self.calls.append(1)
+            return composite(*args, **kwargs)
+
+        patcher = mock.patch.object(window.compositor, "composite", counting_composite)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.diffs = len(window.preview_widgets)  # 2x2 なら 3 枚
+        assert self.diffs == 3
+
+    def expected_merged(self, diff_index):
+        """いまのマスクで、差分 diff_index をベースに合成した絵（保存されるべき絵）。"""
+        window = self.window
+        base = window.items[window.base_index].aligned_image
+        diff = window.items[diff_index].aligned_image
+        compositor = self.mask_composer.Compositor(self.mask_composer.CompositeConfig())
+        masked = compositor.apply_mask_to_diff(diff, window.mask_canvas.mask, window.slider_feather.value())
+        return compositor.composite(base, masked)
+
+    def test_drawing_does_not_rebuild_the_previews_until_the_hand_stops(self):
+        drag(self.window.mask_canvas, MOUTH_AREA, 20)
+        self.assertEqual(len(self.calls), 0, "描いている間に、プレビューを作り直した")
+        settle(self.app)
+        self.assertEqual(len(self.calls), self.diffs, "手を止めたあと、ちょうど 1 回作り直す")
+
+    def test_undo_rebuilds_the_previews_once(self):
+        drag(self.window.mask_canvas, MOUTH_AREA, 5)
+        settle(self.app)
+        self.calls.clear()
+        self.window._on_undo()
+        settle(self.app)
+        self.assertFalse(self.window.mask_canvas.has_mask())
+        self.assertEqual(len(self.calls), self.diffs)
+
+    def test_redo_rebuilds_the_previews_once(self):
+        drag(self.window.mask_canvas, MOUTH_AREA, 5)
+        settle(self.app)
+        self.window._on_undo()
+        settle(self.app)
+        self.calls.clear()
+        self.window._on_redo()
+        settle(self.app)
+        self.assertTrue(self.window.mask_canvas.has_mask())
+        self.assertEqual(len(self.calls), self.diffs)
+
+    def test_clear_rebuilds_the_previews_once(self):
+        drag(self.window.mask_canvas, MOUTH_AREA, 5)
+        settle(self.app)
+        self.calls.clear()
+        self.window._clear_mask()
+        settle(self.app)
+        self.assertFalse(self.window.mask_canvas.has_mask())
+        self.assertEqual(len(self.calls), self.diffs)
+
+    def test_moving_the_feather_slider_rebuilds_the_previews_once(self):
+        drag(self.window.mask_canvas, MOUTH_AREA, 5)
+        settle(self.app)
+        self.calls.clear()
+        for value in (3, 6, 9, 12, 15):
+            self.window.slider_feather.setValue(value)
+        self.assertEqual(len(self.calls), 0)
+        settle(self.app)
+        self.assertEqual(len(self.calls), self.diffs)
+
+    def test_saving_this_tab_right_after_drawing_saves_the_new_mask(self):
+        import cv2_utils
+
+        composer = self.mask_composer
+        drag(self.window.mask_canvas, MOUTH_AREA, 5)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "this_tab.png")
+            with mock.patch.object(composer.QFileDialog, "getSaveFileName", return_value=(path, "")), \
+                    mock.patch.object(composer.QMessageBox, "information"), \
+                    mock.patch.object(composer.QMessageBox, "warning") as warning:
+                self.window._save_current()  # 手を止めて 200ms たつ前に保存する
+            warning.assert_not_called()
+            saved = cv2_utils.load_image(path)
+        self.assertIsNotNone(saved)
+        base = self.window.items[self.window.base_index].aligned_image
+        self.assertGreater(changed(saved, base, MOUTH_AREA), 300, "保存した絵に、描いたマスクが入っていない")
+        self.assertTrue(np.array_equal(saved, self.expected_merged(1)))
+
+    def test_saving_all_right_after_drawing_saves_the_new_mask(self):
+        import cv2_utils
+
+        composer = self.mask_composer
+        drag(self.window.mask_canvas, MOUTH_AREA, 5)
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.object(composer.QFileDialog, "getExistingDirectory", return_value=folder), \
+                    mock.patch.object(composer.QMessageBox, "information"), \
+                    mock.patch.object(composer.QMessageBox, "warning") as warning:
+                self.window._save_all()  # 手を止めて 200ms たつ前に保存する
+            warning.assert_not_called()
+            saved = cv2_utils.load_image(os.path.join(folder, "tomari_sample_02_merged_右上.png"))
+        self.assertIsNotNone(saved)
+        base = self.window.items[self.window.base_index].aligned_image
+        self.assertGreater(changed(saved, base, MOUTH_AREA), 300, "保存した絵に、描いたマスクが入っていない")
+        self.assertTrue(np.array_equal(saved, self.expected_merged(1)))
 
 
 if __name__ == "__main__":

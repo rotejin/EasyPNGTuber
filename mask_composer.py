@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QSplitter, QScrollArea, QProgressDialog, QSpinBox, QSlider,
     QRadioButton, QButtonGroup, QTabWidget, QComboBox, QCheckBox, QDoubleSpinBox
 )
-from PySide6.QtCore import Qt, Signal, QThread, QSettings
+from PySide6.QtCore import Qt, Signal, QThread, QSettings, QTimer
 from PySide6.QtGui import QPixmap, QShortcut, QKeySequence
 
 # パスを追加
@@ -222,6 +222,14 @@ class MaskComposerWindow(QMainWindow):
         self.composited_images: List[np.ndarray] = []
         self.base_index: int = 0  # 選択中のベース画像インデックス
         self._onion_opacity: float = 0.0  # オニオンスキン透明度（0.0〜1.0）
+
+        # プレビューの作り直しは、描く・スライダーを動かすたびではなく、
+        # 最後の操作から少し待って 1 回だけ行う（Parts Mixer と同じ 200ms）。
+        # 全部の差分を合成し直すので、1 回に 0.2 秒以上かかることがある。
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.setInterval(200)
+        self._preview_timer.timeout.connect(self._update_previews)
 
         # 設定保存
         self.settings = QSettings("EasyPNGTuber", "MaskComposer")
@@ -827,12 +835,12 @@ class MaskComposerWindow(QMainWindow):
             self.mask_canvas.set_brush_mode('erase')
 
     def _clear_mask(self):
+        # プレビューは、キャンバスが出す maskChanged から作り直す（ここでも呼ぶと 2 回になる）
         self.mask_canvas.clear_mask()
-        self._update_previews()
 
     def _on_feather_changed(self, value: int):
         self.lbl_feather_value.setText(f'{value}px')
-        self._update_previews()
+        self._schedule_previews()
 
     def _zoom_in(self):
         current_zoom = self.mask_canvas.zoom_level
@@ -902,7 +910,17 @@ class MaskComposerWindow(QMainWindow):
 
     def _on_mask_changed(self, mask: np.ndarray):
         self.mask = mask
-        self._update_previews()
+        self._schedule_previews()
+
+    def _schedule_previews(self):
+        """プレビューの作り直しを予約する（200ms 以内に次の操作があれば、待ち直す）"""
+        self._preview_timer.start()
+
+    def _flush_previews(self):
+        """予約したプレビューの作り直しがあれば、いま済ませる（保存の前に呼ぶ）"""
+        if self._preview_timer.isActive():
+            self._preview_timer.stop()
+            self._update_previews()
 
     def _on_tab_changed(self, index: int):
         """タブ切り替え時にボタンラベルを更新"""
@@ -1241,6 +1259,7 @@ class MaskComposerWindow(QMainWindow):
 
     def _save_current(self):
         """現在選択中のタブの画像を個別保存"""
+        self._flush_previews()  # 描いた直後でも、最新のマスクの絵を保存する
         current_index = self.tab_preview.currentIndex()
         base_name = Path(self.source_path).stem if self.source_path else 'output'
         grid_size = self.combo_grid.currentData()
@@ -1299,6 +1318,7 @@ class MaskComposerWindow(QMainWindow):
                 QMessageBox.warning(self, 'エラー', f'保存に失敗しました:\n{e}')
 
     def _save_all(self):
+        self._flush_previews()  # 描いた直後でも、最新のマスクの絵を保存する
         if not self.items or not self.composited_images:
             QMessageBox.warning(self, '警告', '保存できる画像がありません')
             return
@@ -1367,14 +1387,12 @@ class MaskComposerWindow(QMainWindow):
         self.shortcut_redo.activated.connect(self._on_redo)
 
     def _on_undo(self):
-        """Undo実行"""
-        if self.mask_canvas.undo():
-            self._update_previews()
+        """Undo実行（プレビューは、キャンバスが出す maskChanged から作り直す）"""
+        self.mask_canvas.undo()
 
     def _on_redo(self):
-        """Redo実行"""
-        if self.mask_canvas.redo():
-            self._update_previews()
+        """Redo実行（プレビューは、キャンバスが出す maskChanged から作り直す）"""
+        self.mask_canvas.redo()
 
     # === オニオンスキン（差異確認）機能 ===
 

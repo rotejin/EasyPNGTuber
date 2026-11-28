@@ -21,6 +21,11 @@ Fixed in Parts Mixer: changing the base image silently cleared both the eye and 
 
 Fixed in Parts Mixer and Mask Composer: closing the window while "slice & align" was running (for example, right after pressing "Cancel") crashed the app as it exited (exit code 0xC0000409 on Windows; the window seemed to close normally). The window now waits for the piece being aligned to finish. Pressing "Cancel" while the last piece was being aligned was ignored; it now cancels. Added tests for both.
 
+- **Mask Composer で、ブラシで描くと線が遅れていた**のを直した。マウスが動くたびに、全部の差分のプレビューを作り直していました（同梱のサンプルの大きさで 1 回 約 0.2 秒、大きな画像の 3x3 では 約 2 秒）。Parts Mixer と同じく、手を止めてから 0.2 秒後に 1 回だけ作り直します。フェザーのスライダーも同じです。「戻す」「やり直し」「マスクをクリア」で 2 回ずつ作り直していたのも 1 回にした。保存する時は、待っている作り直しを先に済ませるので、描いた直後に保存しても、最新のマスクの絵になります。
+- これを見張るテスト（`tests/test_mask_composer.py`）を足した。
+
+Fixed in Mask Composer: drawing with the brush lagged, because every mouse move rebuilt the previews of all the differences (about 0.2 s each time at the size of the bundled sample, about 2 s for a large 3x3 sheet). Like Parts Mixer, the previews are now rebuilt once, 0.2 s after you stop; the feather slider works the same way. Undo, redo and "clear mask" rebuilt them twice; now once. Saving first finishes any pending rebuild, so saving right after drawing saves the latest mask. Added tests.
+
 ## [1.1.0] - 2026-11-28
 
 ### 直した不具合（Parts Mixer）
