@@ -33,6 +33,13 @@ Fixed in Mask Composer: drawing with the brush lagged, because every mouse move 
 
 Fixed: "save all" in SimpleAligner and Mask Composer overwrote existing files without asking. Like Parts Mixer, they now list the existing files and ask first. SimpleAligner names its files "<base name>_00.png", "_01.png", ... and starts in the base image's folder, so it could overwrite an input image with a different image; the question now says when an existing file is one of the images currently loaded. Saving a single image in Mask Composer and SimpleAligner now trims to the same rectangle as "save all" (as the README says), so its size may differ from before. In Parts Mixer, when some files could not be saved, the failures are now reported together in one message, without "done". Added tests.
 
+- **16bit の PNG**（ペイントソフトが書き出す物など）を読めるようにした。これまでは 8bit に直さずに通していたので、色が崩れ、アルファの無い物はほぼ透明になり、位置合わせは何も言わずに全部失敗していました。読み込む時に 8bit に直します（4 つのツールすべて）。
+- 0 バイト・壊れた画像ファイルで、OpenCV のエラーが出ていたのを、「読み込めなかった」として扱うようにした。
+- SimpleAligner: グレーの画像をカラーに直して読み込むようにした（グレーのベースに、アルファ付きのカラーの差分を重ねると、プレビューと位置合わせが止まっていました）。ファイルの選択で WebP も選べるようにした。読み込めなかった画像を知らせるようにした（これまでは何も言わず、ベースの読み直しに失敗すると、画面に古いベースが残ったまま中身だけ「ベースなし」になっていました。今は前のベースのままです）。
+- これらを見張るテスト（`tests/test_image_loading.py`）を足した。
+
+16-bit PNG files (as written by painting software) are now converted to 8 bits when loaded, in all four tools; before, their colours broke, those without alpha became almost transparent, and alignment silently failed. Empty or broken image files are now treated as unreadable instead of raising an OpenCV error. SimpleAligner now converts grayscale images to colour (a grayscale base with a colour difference that has alpha stopped the preview and the alignment), offers WebP in its file dialogs, and reports images it cannot read; a base image that cannot be read keeps the previous base. Added tests.
+
 ## [1.1.0] - 2026-11-28
 
 ### 直した不具合（Parts Mixer）
