@@ -34,6 +34,10 @@ class ImageItem:
         self.path = path
         self.name = Path(path).name
         self.image: Optional[np.ndarray] = None
+        self.clear_alignment()
+
+    def clear_alignment(self):
+        """位置合わせの結果を消して、「未実行」に戻す（元の画像 image は残す）"""
         self.aligned_image: Optional[np.ndarray] = None
         self.aligned_valid_mask: Optional[np.ndarray] = None  # 255=有効領域
         self.alignment_success: bool = False
@@ -473,13 +477,7 @@ class SimpleAlignerWindow(QMainWindow):
             first_path = paths[0]
             image = self._read_image(first_path)
             if image is not None:
-                self.base_image = image
-                self.base_path = first_path
-                self._last_base_dir = str(Path(first_path).parent)
-                self.lbl_base.setText(Path(first_path).name)
-                self.lbl_base.setStyleSheet("color: #4ade80;")
-                self.preview.set_base_image(self.base_image)
-                self.preview.fit_to_window()
+                self._set_base(image, first_path)
             else:
                 unreadable.append(first_path)
             paths = paths[1:]  # 残りを差分として追加
@@ -541,15 +539,51 @@ class SimpleAlignerWindow(QMainWindow):
                 # 中身だけ「ベースなし」になっていた）
                 self._warn_unreadable([path])
                 return
-            self.base_image = image
-            self.base_path = path
-            self._last_base_dir = str(Path(path).parent)
-            self.lbl_base.setText(Path(path).name)
-            self.lbl_base.setStyleSheet("color: #4ade80;")
-            self.preview.set_base_image(self.base_image)
-            self.preview.fit_to_window()
-            self._update_trim_info_label()
-            self._update_status_summary()
+            self._set_base(image, path)
+
+    def _set_base(self, image: np.ndarray, path: str):
+        """ベース画像を差し替える。
+
+        前のベースで位置合わせした結果は、新しいベースには合わないので消して「未実行」に戻す
+        （一覧の差分画像は残す。前は残っていて、一括保存で新しいベースと混ざって出ていた）。
+        位置合わせ領域（ROI）は、大きさが変わった時だけ消す（前は残っていて、新しいベースが
+        小さいと領域が画像の外になり、位置合わせが全部失敗した）。
+        """
+        old_size = None if self.base_image is None else self.base_image.shape[:2]
+        had_results = any(item.aligned_image is not None for item in self.images)
+        # 今のベースと中身まで同じ画像を開き直しただけなら、座標の基準は変わらないので、
+        # 結果も位置合わせ領域もそのまま使える（消さない）
+        same_as_before = (self.base_image is not None and self.base_image.shape == image.shape
+                          and np.array_equal(self.base_image, image))
+
+        self.base_image = image
+        self.base_path = path
+        self._last_base_dir = str(Path(path).parent)
+        self.lbl_base.setText(Path(path).name)
+        self.lbl_base.setStyleSheet("color: #4ade80;")
+        if same_as_before:
+            return
+
+        if self.roi is not None and old_size != image.shape[:2]:
+            self._clear_roi()
+        for index, item in enumerate(self.images):
+            item.clear_alignment()
+            self._update_list_item(index)
+        self.lbl_align_status.setText("")
+
+        self.preview.set_base_image(self.base_image)
+        if 0 <= self.current_index < len(self.images):
+            # 選んでいる差分は、位置合わせ前の画像で重ねて見せる
+            self.preview.set_overlay_image(self.images[self.current_index].image)
+            self._update_current_detail(self.images[self.current_index])
+        else:
+            self.preview.set_overlay_image(None)
+        self.preview.fit_to_window()
+        self._update_zoom_label()  # 前は、画面に合わせたあとも、前の倍率の表示のままだった
+        self._update_trim_info_label()
+        self._update_status_summary()
+        if had_results:
+            self.statusBar().showMessage("ベース画像を変えたので、位置合わせの結果を消しました。位置合わせをやり直してください")
 
     def _add_images(self):
         start_dir = self._last_add_dir or self._last_base_dir or ""
@@ -645,7 +679,10 @@ class SimpleAlignerWindow(QMainWindow):
 
         success_count = sum(1 for item in aligned_items if item.alignment_success)
         retry_threshold = self.spin_retry_threshold.value() if hasattr(self, "spin_retry_threshold") else 0.6
-        low_score_count = sum(1 for item in aligned_items if item.alignment_score < retry_threshold)
+        # 「低スコアのみ再試行」の対象（_collect_issue_indices）と同じ基準で数える
+        # （前はスコアだけを見ていて、しきい値を下げると、失敗した画像を数えていなかった）
+        low_score_count = sum(1 for item in aligned_items
+                              if not item.alignment_success or item.alignment_score < retry_threshold)
         avg_score = sum(item.alignment_score for item in aligned_items) / len(aligned_items)
 
         color = "#4ade80" if success_count == len(aligned_items) else "#fbbf24"
@@ -673,18 +710,18 @@ class SimpleAlignerWindow(QMainWindow):
     def _on_roi_selected(self, x: int, y: int, w: int, h: int):
         self.preview.set_roi_mode(False)
 
+        # 画像の範囲で切ってから、大きさを確かめる（前は順が逆で、画像の外まで引くと
+        # 50px 未満の領域が通り、左上の外から引き始めると、領域が右・下へずれていた）
+        if self.base_image is not None:
+            img_h, img_w = self.base_image.shape[:2]
+            x1, y1 = max(0, x), max(0, y)
+            x2, y2 = min(img_w, x + w), min(img_h, y + h)
+            x, y, w, h = x1, y1, max(0, x2 - x1), max(0, y2 - y1)
+
         # 最小サイズチェック
         if w < 50 or h < 50:
             QMessageBox.warning(self, "警告", f"領域が小さすぎます（最小50x50px）: {w}x{h}")
             return
-
-        # 境界クランプ
-        if self.base_image is not None:
-            img_h, img_w = self.base_image.shape[:2]
-            x = max(0, min(x, img_w - 1))
-            y = max(0, min(y, img_h - 1))
-            w = min(w, img_w - x)
-            h = min(h, img_h - y)
 
         self.roi = (x, y, w, h)
         self.preview.set_roi(x, y, w, h)
@@ -786,7 +823,10 @@ class SimpleAlignerWindow(QMainWindow):
         self._update_trim_info_label()
         self._update_status_summary()
         if 0 <= self.current_index < len(self.images):
-            self._update_current_detail(self.images[self.current_index])
+            item = self.images[self.current_index]
+            # 選んでいる画像のプレビューも、新しい結果に描き直す（前は再試行の前の絵のままだった）
+            self.preview.set_overlay_image(item.aligned_image if item.aligned_image is not None else item.image)
+            self._update_current_detail(item)
 
         QMessageBox.information(
             self, "完了",
