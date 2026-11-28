@@ -7,6 +7,32 @@ from pathlib import Path
 from typing import Optional, Tuple, List
 
 
+def _to_8bit(img: np.ndarray) -> np.ndarray:
+    """16bit の画像（ペイントソフトが書き出す 16bit PNG など）を 8bit に直す。
+
+    ほかの深さは、そのまま返す。8bit → 16bit は ×257 なので、その逆を四捨五入で行う。
+    """
+    if img.dtype == np.uint16:
+        return ((img.astype(np.uint32) + 128) // 257).astype(np.uint8)
+    return img
+
+
+def _decode(buf: np.ndarray, flags: int) -> Optional[np.ndarray]:
+    """画像のバイト列を読む。空・壊れている・8bit/16bit 以外は None。"""
+    if buf.size == 0:  # 0 バイトのファイル（OpenCV は、空のバイト列で例外を出す）
+        return None
+    try:
+        img = cv2.imdecode(buf, flags)
+    except cv2.error:
+        return None
+    if img is None:
+        return None
+    img = _to_8bit(img)
+    if img.dtype != np.uint8:  # 浮動小数の画像など（ツールの選択できる形式では、まず無い）
+        return None
+    return img
+
+
 def load_image_as_bgra(path: str) -> np.ndarray:
     """画像をBGRAとして読み込み（アルファなしは255で補完）
 
@@ -14,17 +40,17 @@ def load_image_as_bgra(path: str) -> np.ndarray:
         path: 画像ファイルパス
 
     Returns:
-        BGRA画像 (uint8)
+        BGRA画像 (uint8)。16bit の画像は 8bit に直す
     """
     # 日本語パス対応: np.fromfile + imdecode
     try:
         buf = np.fromfile(path, dtype=np.uint8)
     except (OSError, IOError) as e:
         raise ValueError(f"Failed to load image: {path}") from e
-    img = cv2.imdecode(buf, cv2.IMREAD_UNCHANGED)
+    img = _decode(buf, cv2.IMREAD_UNCHANGED)
     if img is None:
         raise ValueError(f"Failed to load image: {path}")
-    
+
     if img.ndim == 2:  # グレースケール
         img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGRA)
     elif img.shape[2] == 3:  # BGR（アルファなし）
@@ -63,7 +89,7 @@ def load_image(filepath: str, flags: int = cv2.IMREAD_UNCHANGED) -> Optional[np.
         flags: OpenCV読み込みフラグ
 
     Returns:
-        画像配列、失敗時はNone
+        画像配列（uint8。16bit の画像は 8bit に直す）、失敗時はNone
     """
     path = Path(filepath)
     if not path.exists():
@@ -76,7 +102,7 @@ def load_image(filepath: str, flags: int = cv2.IMREAD_UNCHANGED) -> Optional[np.
     except (OSError, IOError) as e:
         print(f"Failed to read file: {filepath} ({e})")
         return None
-    image = cv2.imdecode(buf, flags)
+    image = _decode(buf, flags)
     if image is None:
         print(f"Failed to load image: {filepath}")
         return None

@@ -466,67 +466,102 @@ class SimpleAlignerWindow(QMainWindow):
         if not paths:
             return
 
+        unreadable: List[str] = []
+
         # ベース画像が未設定なら最初の画像をベースに
         if self.base_image is None:
             first_path = paths[0]
-            self.base_image = load_image(first_path)
-            if self.base_image is not None:
+            image = self._read_image(first_path)
+            if image is not None:
+                self.base_image = image
                 self.base_path = first_path
                 self._last_base_dir = str(Path(first_path).parent)
                 self.lbl_base.setText(Path(first_path).name)
                 self.lbl_base.setStyleSheet("color: #4ade80;")
                 self.preview.set_base_image(self.base_image)
                 self.preview.fit_to_window()
+            else:
+                unreadable.append(first_path)
             paths = paths[1:]  # 残りを差分として追加
 
         # 残りを差分画像として追加
-        for path in paths:
-            item = ImageItem(path)
-            item.image = load_image(path)
-            if item.image is not None:
-                self.images.append(item)
-                list_item = QListWidgetItem(self._format_list_item_text(item))
-                self.image_list.addItem(list_item)
+        unreadable += self._add_image_items(paths)
 
         if paths:
             self._last_add_dir = str(Path(paths[0]).parent)
 
         self._update_trim_info_label()
         self._update_status_summary()
+        self._warn_unreadable(unreadable)
+
+    def _read_image(self, path: str) -> Optional[np.ndarray]:
+        """画像を読む。読めなければ None。
+
+        グレーの画像はカラー（BGR）に直す。グレーのベースにアルファ付きの差分を重ねると、
+        プレビューが例外で止まっていた（正方形の画像では、先に巨大な配列を作ろうとしていた）。
+        16bit の画像は、load_image が 8bit に直す。
+        """
+        image = load_image(path)
+        if image is not None and image.ndim == 2:
+            image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+        return image
+
+    def _add_image_items(self, paths: List[str]) -> List[str]:
+        """差分画像を一覧に足す。読めなかった画像のパスを返す。"""
+        unreadable = []
+        for path in paths:
+            item = ImageItem(path)
+            item.image = self._read_image(path)
+            if item.image is not None:
+                self.images.append(item)
+                list_item = QListWidgetItem(self._format_list_item_text(item))
+                self.image_list.addItem(list_item)
+            else:
+                unreadable.append(path)
+        return unreadable
+
+    def _warn_unreadable(self, paths: List[str]):
+        """読めなかった画像を、1 つの窓にまとめて知らせる（前は何も言わなかった）。"""
+        if paths:
+            QMessageBox.warning(
+                self, "警告",
+                "次の画像を読み込めませんでした（壊れているか、対応していない形式です）:\n"
+                + "\n".join(Path(p).name for p in paths)
+            )
 
     def _load_base_image(self):
         start_dir = self._last_base_dir or self._last_add_dir or ""
         path, _ = QFileDialog.getOpenFileName(
-            self, "ベース画像を選択", start_dir, "Images (*.png *.jpg *.jpeg *.bmp)"
+            self, "ベース画像を選択", start_dir, "Images (*.png *.jpg *.jpeg *.bmp *.webp)"
         )
         if path:
-            self.base_image = load_image(path)
-            if self.base_image is not None:
-                self.base_path = path
-                self._last_base_dir = str(Path(path).parent)
-                self.lbl_base.setText(Path(path).name)
-                self.lbl_base.setStyleSheet("color: #4ade80;")
-                self.preview.set_base_image(self.base_image)
-                self.preview.fit_to_window()
-                self._update_trim_info_label()
-                self._update_status_summary()
+            image = self._read_image(path)
+            if image is None:
+                # 読めなかった時は、前のベースのまま（前は、画面に古いベースを残したまま、
+                # 中身だけ「ベースなし」になっていた）
+                self._warn_unreadable([path])
+                return
+            self.base_image = image
+            self.base_path = path
+            self._last_base_dir = str(Path(path).parent)
+            self.lbl_base.setText(Path(path).name)
+            self.lbl_base.setStyleSheet("color: #4ade80;")
+            self.preview.set_base_image(self.base_image)
+            self.preview.fit_to_window()
+            self._update_trim_info_label()
+            self._update_status_summary()
 
     def _add_images(self):
         start_dir = self._last_add_dir or self._last_base_dir or ""
         paths, _ = QFileDialog.getOpenFileNames(
-            self, "差分画像を追加", start_dir, "Images (*.png *.jpg *.jpeg *.bmp)"
+            self, "差分画像を追加", start_dir, "Images (*.png *.jpg *.jpeg *.bmp *.webp)"
         )
-        for path in paths:
-            item = ImageItem(path)
-            item.image = load_image(path)
-            if item.image is not None:
-                self.images.append(item)
-                list_item = QListWidgetItem(self._format_list_item_text(item))
-                self.image_list.addItem(list_item)
+        unreadable = self._add_image_items(paths)
         if paths:
             self._last_add_dir = str(Path(paths[0]).parent)
         self._update_trim_info_label()
         self._update_status_summary()
+        self._warn_unreadable(unreadable)
 
     def _clear_images(self):
         self.images.clear()
