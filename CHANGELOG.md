@@ -52,6 +52,10 @@ Fixed in SimpleAligner: after changing the base image, the results aligned to th
 
 Fixed in Mask Composer: after changing the grid size (for example 2x2 → 3x3 → 2x2), "slice & align" silently cleared the drawn mask. The re-run question now depends on whether a mask is drawn on the canvas, not on whether results exist (Parts Mixer works the same way). Parts Mixer now resets the eye and mouth canvases, the four previews and the "done (re-run)" button when a new image is loaded, like Mask Composer; before, the previous image and its masks stayed. Added tests.
 
+- 中の整理（使い方は変わりません）: どこからも使われていないコード（PySide6 では必ず落ちる `convert_from_qimage` など）を消した。高さ 1px の画像で合成が落ちる所を直した。Qt の古い書き方（`QMouseEvent.pos()`）を今の書き方にした。CI で Python 3.10 と 3.14 を試すようにし、uv の版を固定した。テストの後始末を丈夫にした。
+
+Internal clean-up (no change in use): removed unused code (including `convert_from_qimage`, which always failed with PySide6), fixed compositing of images one pixel tall, replaced the deprecated `QMouseEvent.pos()`, run CI on Python 3.10 and 3.14 with a pinned uv, and made the test clean-up more robust.
+
 ## [1.1.0] - 2026-11-28
 
 ### 直した不具合（Parts Mixer）

@@ -207,36 +207,6 @@ def crop_image(image: np.ndarray, rect: Tuple[int, int, int, int]) -> np.ndarray
     return image[y1:y2, x1:x2].copy()
 
 
-def resize_image(image: np.ndarray, 
-                 target_size: Optional[Tuple[int, int]] = None,
-                 max_size: Optional[int] = None,
-                 interpolation: int = cv2.INTER_AREA) -> np.ndarray:
-    """
-    画像をリサイズ
-    
-    Args:
-        image: 入力画像
-        target_size: 目標サイズ (w, h)
-        max_size: 最大辺長（target_sizeがNoneの場合使用）
-        interpolation: 補間方法
-    
-    Returns:
-        リサイズ後画像
-    """
-    if target_size is not None:
-        return cv2.resize(image, target_size, interpolation=interpolation)
-    
-    if max_size is not None:
-        h, w = image.shape[:2]
-        scale = min(max_size / max(h, w), 1.0)
-        if scale < 1.0:
-            new_w = int(w * scale)
-            new_h = int(h * scale)
-            return cv2.resize(image, (new_w, new_h), interpolation=interpolation)
-    
-    return image
-
-
 def convert_to_qimage(image: np.ndarray) -> 'QImage':
     """
     OpenCV画像をPySide6 QImageに変換
@@ -273,24 +243,6 @@ def convert_to_qimage(image: np.ndarray) -> 'QImage':
         raise ValueError(f"Unsupported channel count: {channels}")
 
 
-def convert_from_qimage(qimage: 'QImage') -> np.ndarray:
-    """
-    PySide6 QImageをOpenCV画像に変換
-    """
-    import numpy as np
-    
-    width = qimage.width()
-    height = qimage.height()
-    
-    ptr = qimage.bits()
-    ptr.setsize(height * width * 4)
-    
-    arr = np.frombuffer(ptr, dtype=np.uint8).reshape((height, width, 4))
-    
-    # RGBA -> BGRA
-    return cv2.cvtColor(arr, cv2.COLOR_RGBA2BGRA)
-
-
 def create_checkerboard(size: Tuple[int, int], 
                         checker_size: int = 20,
                         color1: Tuple[int, int, int] = (200, 200, 200),
@@ -307,35 +259,3 @@ def create_checkerboard(size: Tuple[int, int],
             result[y:y+checker_size, x:x+checker_size] = color
     
     return result
-
-
-def composite_images(background: np.ndarray, 
-                    foreground: np.ndarray,
-                    alpha: float = 1.0) -> np.ndarray:
-    """
-    画像を合成（前景はRGBA想定）
-    """
-    # 前景をリサイズ
-    h, w = background.shape[:2]
-    foreground_resized = cv2.resize(foreground, (w, h))
-    
-    # アルファチャンネル抽出
-    if foreground_resized.shape[2] == 4:
-        fg_alpha = foreground_resized[:, :, 3].astype(float) / 255.0 * alpha
-        fg_rgb = foreground_resized[:, :, :3].astype(float)
-    else:
-        fg_alpha = np.full((h, w), alpha)
-        fg_rgb = foreground_resized.astype(float)
-    
-    # 背景をfloatに
-    if len(background.shape) == 3:
-        bg_rgb = background[:, :, :3].astype(float)
-    else:
-        bg_rgb = cv2.cvtColor(background, cv2.COLOR_GRAY2BGR).astype(float)
-    
-    # アルファ合成
-    result = np.zeros_like(bg_rgb)
-    for c in range(3):
-        result[:, :, c] = bg_rgb[:, :, c] * (1 - fg_alpha) + fg_rgb[:, :, c] * fg_alpha
-    
-    return result.astype(np.uint8)

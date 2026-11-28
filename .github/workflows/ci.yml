@@ -15,16 +15,18 @@ permissions:
 
 jobs:
   test:
-    name: Tests on ${{ matrix.os }}
+    name: Tests on ${{ matrix.os }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        # The lowest Python that pyproject.toml allows (it gets older NumPy from uv.lock) and the newest.
+        python: ["3.10", "3.14"]
 
     env:
-      UV_PYTHON: "3.12"
+      UV_PYTHON: ${{ matrix.python }}
       # The tests open the tool windows without a display.
       QT_QPA_PLATFORM: offscreen
 
@@ -36,6 +38,9 @@ jobs:
 
       - name: uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # Pin uv itself, so that "uv audit" (a preview feature) behaves the same in every run.
+          version: "0.13.5"
 
       # Qt needs these system libraries even when it draws off screen.
       - name: Libraries for Qt (Linux)

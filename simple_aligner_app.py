@@ -187,7 +187,7 @@ class SimplePreviewWidget(QWidget):
         if self.base_image is None or not self.roi_mode:
             return
 
-        pos = self.label.mapFrom(self, event.pos())
+        pos = self.label.mapFrom(self, event.position().toPoint())
         img_x, img_y = self._screen_to_image(pos.x(), pos.y())
 
         self.dragging = True
@@ -198,7 +198,7 @@ class SimplePreviewWidget(QWidget):
         if not self.dragging or not self.roi_mode:
             return
 
-        pos = self.label.mapFrom(self, event.pos())
+        pos = self.label.mapFrom(self, event.position().toPoint())
         img_x, img_y = self._screen_to_image(pos.x(), pos.y())
         self.roi_current = (img_x, img_y)
         self._update_display()
@@ -207,7 +207,7 @@ class SimplePreviewWidget(QWidget):
         if not self.dragging or not self.roi_mode:
             return
 
-        pos = self.label.mapFrom(self, event.pos())
+        pos = self.label.mapFrom(self, event.position().toPoint())
         img_x, img_y = self._screen_to_image(pos.x(), pos.y())
 
         self.dragging = False

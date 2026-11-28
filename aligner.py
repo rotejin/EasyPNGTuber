@@ -16,9 +16,6 @@ class AlignConfig:
     orb_scale_factor: float = 1.2
     orb_n_levels: int = 8
     
-    # マッチングパラメータ
-    knn_ratio: float = 0.75
-    
     # RANSACパラメータ
     ransac_threshold: float = 3.0
     ransac_max_iters: int = 2000

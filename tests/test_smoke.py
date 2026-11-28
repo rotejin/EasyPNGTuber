@@ -111,7 +111,59 @@ class EngineTest(unittest.TestCase):
     def test_load_missing_file_returns_none(self):
         self.assertIsNone(cv2_utils.load_image(str(ROOT / "sample" / "no_such_file.png")))
 
-    def test_qimage_round_trip(self):
+    def test_composite_works_for_one_pixel_tall_or_wide_images(self):
+        # 前は squeeze() で縦の軸まで消え、高さ 1px の画像で IndexError になった
+        compositor = Compositor()
+        rng = np.random.default_rng(0)
+        for shape in ((1, 64, 4), (64, 1, 4), (1, 1, 4)):
+            base = rng.integers(0, 256, shape, dtype=np.uint8)
+            diff = rng.integers(0, 256, shape, dtype=np.uint8)
+            one = compositor.composite(base, diff)
+            # 同じ画素を 2 行にした画像の 1 行目と、同じ結果になる
+            two = compositor.composite(np.concatenate([base, base]), np.concatenate([diff, diff]))
+            self.assertEqual(one.shape, shape)
+            self.assertTrue(np.array_equal(one, two[:shape[0]]), shape)
+
+    def test_mouse_handlers_do_not_use_deprecated_qt_calls(self):
+        # QMouseEvent.pos() は古い書き方（PySide6 が DeprecationWarning を出す）。position() を使う
+        import warnings
+
+        from PySide6.QtCore import QEvent, QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtWidgets import QApplication
+
+        from mask_canvas import MaskCanvas
+        from preview_widget import PreviewWidget
+        from simple_aligner_app import SimplePreviewWidget
+
+        QApplication.instance() or QApplication([])
+        image = np.full((80, 80, 4), 128, np.uint8)
+        canvas = MaskCanvas()
+        canvas.set_image(image)
+        preview = PreviewWidget()
+        preview.set_base_image(image)
+        preview.set_draw_mode("roi_select")
+        simple = SimplePreviewWidget()
+        simple.set_base_image(image)
+        simple.set_roi_mode(True)
+
+        left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+
+        def event(kind, x, button, buttons):
+            point = QPointF(x, 20)
+            return QMouseEvent(kind, point, point, button, buttons, Qt.KeyboardModifier.NoModifier)
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            for widget in (canvas, preview, simple):
+                widget.mousePressEvent(event(QEvent.Type.MouseButtonPress, 10, left, left))
+                widget.mouseMoveEvent(event(QEvent.Type.MouseMove, 60, none, left))
+                widget.mouseReleaseEvent(event(QEvent.Type.MouseButtonRelease, 60, left, none))
+        deprecated = [str(w.message) for w in caught if issubclass(w.category, DeprecationWarning)]
+        self.assertEqual(deprecated, [])
+        self.assertTrue(canvas.has_mask())  # 本当に描けた（処理を通った）
+
+    def test_convert_to_qimage_keeps_the_size(self):
         image = quadrants(self.sheet)[0]
         qimage = cv2_utils.convert_to_qimage(image)
         self.assertEqual((qimage.width(), qimage.height()), (image.shape[1], image.shape[0]))
@@ -125,11 +177,8 @@ class WindowTest(unittest.TestCase):
         from PySide6.QtWidgets import QApplication
 
         cls.settings_folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.settings_folder.cleanup)  # setUpClass が途中で失敗しても消す
         cls.app = QApplication.instance() or QApplication([])
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.settings_folder.cleanup()
 
     def temporary_settings(self, organization, application):
         """QSettings("組織", "アプリ") の代わり。一時フォルダの INI ファイルを使う。

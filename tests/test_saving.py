@@ -66,6 +66,7 @@ def open_processed_window(cls, module, window_class):
 
     cls.app = QApplication.instance()
     cls.settings_folder = tempfile.TemporaryDirectory()
+    cls.addClassCleanup(cls.settings_folder.cleanup)  # setUpClass が途中で失敗しても消す
 
     def temporary_settings(organization, application):
         path = os.path.join(cls.settings_folder.name, organization + "-" + application + ".ini")
@@ -73,6 +74,7 @@ def open_processed_window(cls, module, window_class):
 
     cls.patch = mock.patch.object(module, "QSettings", temporary_settings)
     cls.patch.start()
+    cls.addClassCleanup(cls.patch.stop)  # setUpClass が途中で失敗しても、差し替えを戻す
     cls.window = getattr(module, window_class)()
     assert cls.window.settings.format() == QSettings.Format.IniFormat
     cls.window._load_image(str(SAMPLE))
@@ -85,8 +87,6 @@ def close_processed_window(cls):
     wait_until_processed(cls.window, cls.app)
     cls.window.close()
     cls.app.processEvents()
-    cls.patch.stop()
-    cls.settings_folder.cleanup()
 
 
 def image(seed, height=60, width=80):

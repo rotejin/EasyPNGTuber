@@ -30,11 +30,6 @@ class MaskCanvas(QWidget):
 
         # 表示設定
         self.zoom_level: float = 1.0
-        self.offset_x: float = 0.0
-        self.offset_y: float = 0.0
-
-        # マスクオーバーレイ色（半透明赤）
-        self.mask_color = QColor(255, 0, 0, 128)
 
         # Undo/Redo履歴管理
         self._history: list = []  # マスク履歴スタック
@@ -206,12 +201,6 @@ class MaskCanvas(QWidget):
         image_y = int(widget_y / self.zoom_level)
         return image_x, image_y
 
-    def image_to_widget_coords(self, image_x: int, image_y: int) -> tuple:
-        """画像座標 → ウィジェット座標"""
-        widget_x = image_x * self.zoom_level
-        widget_y = image_y * self.zoom_level
-        return widget_x, widget_y
-
     def _update_display_pixmap(self):
         """表示用ピクマップを更新"""
         if self.base_image is None:
@@ -313,10 +302,10 @@ class MaskCanvas(QWidget):
             # ストローク開始時のマスクを保存（Undo用）
             self._stroke_start_mask = self.mask.copy()
             self.drawing = True
-            self.last_pos = event.pos()
+            self.last_pos = event.position().toPoint()
 
             # 画像座標に変換して描画
-            img_x, img_y = self.widget_to_image_coords(event.pos().x(), event.pos().y())
+            img_x, img_y = self.widget_to_image_coords(event.position().toPoint().x(), event.position().toPoint().y())
             self._draw_on_mask(img_x, img_y)
             self.update()
             self.maskChanged.emit(self.mask.copy())
@@ -324,10 +313,10 @@ class MaskCanvas(QWidget):
     def mouseMoveEvent(self, event):
         """マウス移動イベント"""
         # カーソル位置を常に更新（ブラシカーソル表示用）
-        self._cursor_pos = event.pos()
+        self._cursor_pos = event.position().toPoint()
 
         if self.drawing and self.base_image is not None:
-            current_pos = event.pos()
+            current_pos = event.position().toPoint()
 
             # 前回の位置から現在の位置まで線を描画
             last_img_x, last_img_y = self.widget_to_image_coords(
