@@ -177,6 +177,8 @@ uv run python parts_mixer.py
 
 - `tomari_sample.png` - 2x2表情シートのサンプル
 
+> ⚠️ サンプル画像（妹尾トマリ）は、ツールを試すための見本で、**MIT License の対象外**です。試している様子を SNS に載せるのは OK（非営利）ですが、自分のキャラクターとして使うことや、ほかへの流用はできません。詳しくは [ASSETS.md](ASSETS.md)。
+
 ---
 
 ## トラブルシューティング
@@ -254,7 +256,8 @@ EasyPNGTuber/
 ├── pyproject.toml        # 依存パッケージ定義
 ├── uv.lock               # 依存パッケージの固定バージョン
 ├── tests/                # 動作の確かめ
-└── sample/               # サンプル画像
+├── ASSETS.md             # サンプル画像の利用条件
+└── sample/               # サンプル画像（MIT 対象外）
 ```
 
 ---
@@ -270,6 +273,8 @@ EasyPNGTuber/
 
 ## ライセンス
 
-[MIT License](LICENSE)
+ソースコード・スクリプト・文書は [MIT License](LICENSE) です。
+
+同梱のサンプル画像（妹尾トマリ。`sample/tomari_sample.png`）は **MIT License の対象外**です。ツールを試すことと、試している様子の非営利の SNS 投稿はできますが、自分のキャラクターとしての利用・流用・再配布・営利での利用はできません。詳しくは [ASSETS.md](ASSETS.md) を参照してください。
 
 Copyright (c) 2026 rotejin
