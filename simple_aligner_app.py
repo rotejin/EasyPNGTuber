@@ -2,6 +2,7 @@
 Simple Aligner - 位置合わせ専用モジュール
 ブラシやパーツ機能を省いたシンプル版
 """
+import os
 import sys
 import cv2
 import numpy as np
@@ -964,7 +965,8 @@ class SimpleAlignerWindow(QMainWindow):
         )
         if path:
             try:
-                trim_rect = self._get_trim_rect([item])
+                # 一括保存と同じ範囲で切る（どの絵も同じ大きさ・同じ位置になるように）
+                trim_rect = self._get_trim_rect([i for i in self.images if i.aligned_image is not None])
                 if self.check_auto_trim.isChecked() and trim_rect is None:
                     QMessageBox.warning(self, "警告", "トリミング範囲を計算できませんでした。")
                     return
@@ -1018,8 +1020,35 @@ class SimpleAlignerWindow(QMainWindow):
         base_h, base_w = self.base_image.shape[:2]
         trim_skipped = []
 
-        # ベース画像を00として保存
+        # 保存する名前: ベース画像を 00、差分画像を 01, 02, 03... とする
         base_filename = f"{base_name}_00.png"
+        diff_outputs = [(f"{base_name}_{i + 1:02d}.png", item)
+                        for i, item in enumerate(self.images) if item.aligned_image is not None]
+
+        # 既にあるファイルは、確かめてから上書きする。名前が「<ベース名>_NN.png」なので、
+        # 前に保存した物や、同じ形の名前の入力画像（いま読み込んでいる元の画像のことも）と重なり得る
+        existing = [name for name in [base_filename, *(n for n, _ in diff_outputs)] if (output_path / name).exists()]
+        if existing:
+            def same_file(a, b):
+                return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+            loaded = [p for p in (self.base_path, *(item.path for item in self.images)) if p]
+            originals = [name for name in existing if any(same_file(output_path / name, p) for p in loaded)]
+            message = f"以下のファイルが既に存在します:\n{', '.join(existing)}\n\n"
+            if originals:
+                message += (
+                    "このうち、次のファイルは、いま読み込んでいる元の画像です。"
+                    f"上書きすると、元の画像が無くなります:\n{', '.join(originals)}\n\n"
+                )
+            reply = QMessageBox.question(
+                self, "確認", message + "上書きしますか？",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+
+        # ベース画像を00として保存
         base_output = crop_image(self.base_image, trim_rect) if trim_rect is not None else self.base_image
         if not save_image(str(output_path / base_filename), base_output):
             QMessageBox.warning(self, "エラー", f"{base_filename} の保存に失敗しました")
@@ -1027,21 +1056,18 @@ class SimpleAlignerWindow(QMainWindow):
         saved += 1
 
         # 差分画像を01, 02, 03...として保存
-        for i, item in enumerate(self.images):
-            if item.aligned_image is not None:
-                num = i + 1
-                filename = f"{base_name}_{num:02d}.png"
-                save_path = output_path / filename
-                output = item.aligned_image
-                if trim_rect is not None:
-                    if item.aligned_image.shape[:2] == (base_h, base_w):
-                        output = crop_image(item.aligned_image, trim_rect)
-                    else:
-                        trim_skipped.append(filename)
-                if not save_image(str(save_path), output):
-                    QMessageBox.warning(self, "エラー", f"{filename} の保存に失敗しました")
-                    return
-                saved += 1
+        for filename, item in diff_outputs:
+            save_path = output_path / filename
+            output = item.aligned_image
+            if trim_rect is not None:
+                if item.aligned_image.shape[:2] == (base_h, base_w):
+                    output = crop_image(item.aligned_image, trim_rect)
+                else:
+                    trim_skipped.append(filename)
+            if not save_image(str(save_path), output):
+                QMessageBox.warning(self, "エラー", f"{filename} の保存に失敗しました")
+                return
+            saved += 1
 
         trim_note = ""
         if trim_rect is not None:

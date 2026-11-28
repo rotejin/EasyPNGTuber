@@ -1273,7 +1273,6 @@ class MaskComposerWindow(QMainWindow):
             image = self.items[self.base_index].aligned_image
             base_label = self._get_position_label(self.base_index, grid_size)
             default_name = f'{base_name}_base_{base_label}.png'
-            trim_indices = [self.base_index]
         else:
             # 差分画像を保存
             comp_index = current_index - 1
@@ -1286,12 +1285,11 @@ class MaskComposerWindow(QMainWindow):
                 diff_idx = diff_indices[comp_index]
                 pos_label = self._get_position_label(diff_idx, grid_size)
                 default_name = f'{base_name}_差分{current_index}_{pos_label}.png'
-                trim_indices = [self.base_index, diff_idx]
             else:
                 default_name = f'{base_name}_差分{current_index}.png'
-                trim_indices = [self.base_index]
 
-        trim_rect = self._get_trim_rect(trim_indices)
+        # 一括保存と同じ範囲で切る（どの絵も同じ大きさ・同じ位置になるように）
+        trim_rect = self._get_trim_rect([self.base_index, *self._get_diff_indices()])
         if self.check_auto_trim.isChecked() and trim_rect is None:
             QMessageBox.warning(self, '警告', 'トリミング範囲を計算できませんでした。画像サイズや位置合わせ結果を確認してください。')
             return
@@ -1341,26 +1339,30 @@ class MaskComposerWindow(QMainWindow):
             QMessageBox.warning(self, '警告', 'トリミング範囲を計算できませんでした。画像サイズや位置合わせ結果を確認してください。')
             return
 
-        saved = 0
-
-        # ベース画像を保存（選択ベースを使用）
-        base_image = self.items[self.base_index].aligned_image
+        # 保存する絵と名前（ベース画像は選択ベース、そのあとに合成画像）
         base_label = self._get_position_label(self.base_index, grid_size)
-        filename = f'{base_name}_01_base_{base_label}.png'
-        base_output = crop_image(base_image, trim_rect) if trim_rect is not None else base_image
-        if not save_image(str(output_path / filename), base_output):
-            QMessageBox.warning(self, 'エラー', f'{filename} の保存に失敗しました')
-            return
-        saved += 1
-
-        # 合成画像を保存
+        outputs = [(f'{base_name}_01_base_{base_label}.png', self.items[self.base_index].aligned_image)]
         for i, image in enumerate(self.composited_images):
             if i < len(diff_indices):
-                diff_idx = diff_indices[i]
-                pos_label = self._get_position_label(diff_idx, grid_size)
-                filename = f'{base_name}_{i + 2:02d}_merged_{pos_label}.png'
+                pos_label = self._get_position_label(diff_indices[i], grid_size)
+                outputs.append((f'{base_name}_{i + 2:02d}_merged_{pos_label}.png', image))
             else:
-                filename = f'{base_name}_{i + 2:02d}_merged.png'
+                outputs.append((f'{base_name}_{i + 2:02d}_merged.png', image))
+
+        # 既にあるファイルは、確かめてから上書きする（Parts Mixer と同じ）
+        existing = [name for name, _ in outputs if (output_path / name).exists()]
+        if existing:
+            reply = QMessageBox.question(
+                self, '確認',
+                f'以下のファイルが既に存在します:\n{", ".join(existing)}\n\n上書きしますか？',
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+
+        saved = 0
+        for filename, image in outputs:
             output_image = crop_image(image, trim_rect) if trim_rect is not None else image
             if not save_image(str(output_path / filename), output_image):
                 QMessageBox.warning(self, 'エラー', f'{filename} の保存に失敗しました')
