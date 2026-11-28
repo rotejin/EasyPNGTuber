@@ -3,6 +3,12 @@
 このプロジェクトの主な変更を記録します。
 All notable changes to this project are recorded here.
 
+## 未公開 / Unreleased
+
+- 同梱のサンプル画像（妹尾トマリ、`sample/tomari_sample.png`）が MIT License の対象外であることと、その利用条件を [ASSETS.md](ASSETS.md) に書いた。README のライセンスの節を、コードとサンプル画像に分けた。
+
+The bundled sample image (Tomari, `sample/tomari_sample.png`) is not covered by the MIT License; its terms are in ASSETS.md. The license section of the README now separates the code from the sample image.
+
 ## [1.1.0] - 2026-11-28
 
 ### 直した不具合（Parts Mixer）

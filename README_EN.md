@@ -177,6 +177,8 @@ The `sample/` folder contains sample images for testing.
 
 - `tomari_sample.png` - Sample 2x2 expression sheet
 
+> ⚠️ The sample image (Tomari) is there for trying the tools and is **not covered by the MIT License**. Non-commercial posts of your trial on social media are fine; using it as your own character or reusing it elsewhere is not. See [ASSETS.md](ASSETS.md).
+
 ---
 
 ## Troubleshooting
@@ -254,7 +256,8 @@ EasyPNGTuber/
 ├── pyproject.toml        # Dependency definitions
 ├── uv.lock               # Locked dependency versions
 ├── tests/                # Smoke tests
-└── sample/               # Sample images
+├── ASSETS.md             # Terms for the sample image
+└── sample/               # Sample images (not MIT)
 ```
 
 ---
@@ -270,6 +273,8 @@ EasyPNGTuber/
 
 ## License
 
-[MIT License](LICENSE)
+The source code, scripts and documents are under the [MIT License](LICENSE).
+
+The bundled sample image (Tomari, `sample/tomari_sample.png`) is **not covered by the MIT License**. You may try the tools with it and post non-commercial clips of your trial, but you may not use it as your own character, reuse or redistribute it, or use it commercially. See [ASSETS.md](ASSETS.md).
 
 Copyright (c) 2026 rotejin

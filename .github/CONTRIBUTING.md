@@ -23,7 +23,7 @@
 ## 画像について
 
 - 不具合の説明のために画像やスクリーンショットを添えるのはかまいません。他人のキャラクターや、使ってよいか分からない画像は含めないでください。
-- `sample/` の画像を変える Pull Request は、受け付けていません。
+- `sample/` の画像を変える Pull Request は、受け付けていません。サンプルは MIT License の対象外です（[ASSETS.md](../ASSETS.md)）。
 
 ## ライセンス
 
@@ -54,7 +54,7 @@ Before sending:
 ### Images
 
 - Images and screenshots that explain a bug are fine. Do not include other people's characters or images you may not share.
-- Pull requests that change the images in `sample/` are not accepted.
+- Pull requests that change the images in `sample/` are not accepted. The sample is not covered by the MIT License ([ASSETS.md](../ASSETS.md)).
 
 ### License
 
