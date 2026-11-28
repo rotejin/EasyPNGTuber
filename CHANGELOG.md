@@ -26,6 +26,13 @@ Fixed in Parts Mixer and Mask Composer: closing the window while "slice & align"
 
 Fixed in Mask Composer: drawing with the brush lagged, because every mouse move rebuilt the previews of all the differences (about 0.2 s each time at the size of the bundled sample, about 2 s for a large 3x3 sheet). Like Parts Mixer, the previews are now rebuilt once, 0.2 s after you stop; the feather slider works the same way. Undo, redo and "clear mask" rebuilt them twice; now once. Saving first finishes any pending rebuild, so saving right after drawing saves the latest mask. Added tests.
 
+- **SimpleAligner・Mask Composer の一括保存が、既にあるファイルを確かめずに上書きしていた**のを直した。Parts Mixer と同じく、既にあるファイルの名前を出して「上書きしますか？」と聞きます。SimpleAligner は、保存の名前が「ベース画像の名前_00.png」「_01.png」…で、保存先の初期値がベース画像のフォルダなので、同じ形の名前の入力画像があると、**元の画像を別の画像で上書きすることがありました**。いま読み込んでいる元の画像が含まれる時は、そのことも書きます。
+- Mask Composer・SimpleAligner の**個別保存のトリミングを、一括保存と同じ範囲にした**。これまでは、保存する 1〜2 枚だけで範囲を決めていたので、一括保存した画像と大きさ・位置がずれていました（README の「全出力で同一矩形」のとおりになります）。**個別保存した画像の大きさが、前と変わることがあります。**
+- Parts Mixer の一括保存で保存できないファイルがあった時は、1 枚ごとにエラーの窓を出したあと、0 枚でも「完了」と出していました。保存できなかったファイルを 1 つの窓にまとめて知らせ、「完了」は出さないようにした。
+- これらを見張るテスト（`tests/test_saving.py`）を足した。
+
+Fixed: "save all" in SimpleAligner and Mask Composer overwrote existing files without asking. Like Parts Mixer, they now list the existing files and ask first. SimpleAligner names its files "<base name>_00.png", "_01.png", ... and starts in the base image's folder, so it could overwrite an input image with a different image; the question now says when an existing file is one of the images currently loaded. Saving a single image in Mask Composer and SimpleAligner now trims to the same rectangle as "save all" (as the README says), so its size may differ from before. In Parts Mixer, when some files could not be saved, the failures are now reported together in one message, without "done". Added tests.
+
 ## [1.1.0] - 2026-11-28
 
 ### 直した不具合（Parts Mixer）

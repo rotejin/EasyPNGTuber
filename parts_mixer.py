@@ -1164,15 +1164,22 @@ class PartsMixerWindow(QMainWindow):
                 return
 
         saved = 0
-        for i, (name, image) in enumerate(zip(names, self.generated_patterns)):
+        failed = []  # 保存できなかったファイル（あとで 1 つの窓にまとめて知らせる）
+        for name, image in zip(names, self.generated_patterns):
             try:
                 output_image = crop_image(image, trim_rect) if trim_rect is not None else image
-                ok = save_image(str(output_path / name), output_image)
-                if not ok:
-                    raise RuntimeError('save_image returned False')
-                saved += 1
+                if save_image(str(output_path / name), output_image):
+                    saved += 1
+                else:
+                    failed.append(name)
             except Exception as e:
-                QMessageBox.warning(self, 'エラー', f'{name} の保存に失敗: {e}')
+                failed.append(f'{name}（{e}）')
+
+        if failed:
+            head = (f'{saved} 枚の画像を保存しましたが、次の {len(failed)} 枚は保存できませんでした:'
+                    if saved else '画像を保存できませんでした:')
+            QMessageBox.warning(self, 'エラー', f'{head}\n' + '\n'.join(failed) + f'\n\n保存先: {output_dir}')
+            return
 
         trim_note = ''
         if trim_rect is not None:
