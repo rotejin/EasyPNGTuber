@@ -6,6 +6,7 @@ Mask Composer - PNGTuber差分マスク合成ツール
 ベース画像と各差分の顔を合成して出力する。
 """
 import sys
+import warnings
 import cv2
 import numpy as np
 from pathlib import Path
@@ -49,9 +50,13 @@ class SliceItem:
 
 
 class SliceAlignWorker(QThread):
-    """NxNスライス＆位置合わせワーカースレッド"""
+    """NxNスライス＆位置合わせワーカースレッド
+
+    結果は completed で知らせる。QThread がもともと持つ finished（スレッドが終わった合図）
+    とは別の物なので、同じ名前で上書きしない。
+    """
     progress = Signal(int, str)  # (進捗%, メッセージ)
-    finished = Signal(tuple)     # (job_id, SliceItemリスト)
+    completed = Signal(tuple)    # (job_id, SliceItemリスト)
     error = Signal(str)
 
     def __init__(self, image: np.ndarray, job_id: int, grid_size: int = 2, parent=None):
@@ -135,11 +140,33 @@ class SliceAlignWorker(QThread):
 
                 items.append(item)
 
+            # 最後の 1 枚の処理中に押されたキャンセルも、ほかの時と同じく扱う
+            if self.isInterruptionRequested():
+                self.error.emit("キャンセルされました")
+                return
+
             self.progress.emit(100, "完了")
-            self.finished.emit((self.job_id, items))
+            self.completed.emit((self.job_id, items))
 
         except Exception as e:
             self.error.emit(f"エラー: {str(e)}")
+
+    def stop_and_wait(self):
+        """止める合図を出し、窓への知らせを外して、スレッドが終わるまで待つ（窓を閉じる時用）。
+
+        時間は区切らない。区切ると、時間切れの時に、動いているスレッドが壊されて落ちる
+        （QThread: Destroyed while thread is still running）。待つのは、いま位置合わせ
+        している 1 枚が終わるまで。
+        """
+        if not self.isRunning():
+            return
+        self.requestInterruption()
+        with warnings.catch_warnings():
+            # つながっていないシグナルを外すと、PySide6 が RuntimeWarning を出す（害はない）
+            warnings.simplefilter("ignore", RuntimeWarning)
+            for signal in (self.progress, self.completed, self.error):
+                signal.disconnect()
+        self.wait()
 
     def _slice_image_nxn(self, image: np.ndarray, n: int) -> List[np.ndarray]:
         """画像をNxNグリッド分割"""
@@ -708,7 +735,7 @@ class MaskComposerWindow(QMainWindow):
         grid_size = self.combo_grid.currentData()
         self.worker = SliceAlignWorker(self.source_image, self.current_job_id, grid_size)
         self.worker.progress.connect(self._on_progress)
-        self.worker.finished.connect(self._on_process_finished)
+        self.worker.completed.connect(self._on_process_finished)
         self.worker.error.connect(self._on_process_error)
         self.worker.start()
 
@@ -1434,6 +1461,11 @@ class MaskComposerWindow(QMainWindow):
         self.settings.setValue('ui/onion_opacity', self.slider_onion.value())
 
     def closeEvent(self, event):
+        # 位置合わせの処理中なら、止まるまで待つ（待たずに閉じると、アプリの終わりに落ちる）
+        if self.worker is not None:
+            self.worker.stop_and_wait()
+        if hasattr(self, 'progress') and self.progress.isVisible():
+            self.progress.close()
         self._save_settings()
         super().closeEvent(event)
 
