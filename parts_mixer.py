@@ -782,20 +782,6 @@ class PartsMixerWindow(QMainWindow):
         mark = '✓' if item.alignment_success else '⚠'
         return f'{base_label} {mark}{item.alignment_score:.2f}'
 
-    def _refresh_combo_labels(self):
-        """現在の選択状態を維持したままラベルだけ更新"""
-        grid_size = self.combo_grid.currentData()
-        for combo in [self.combo_base, self.combo_eye, self.combo_mouth]:
-            current_data = combo.currentData()
-            combo.blockSignals(True)
-            for i in range(combo.count()):
-                combo.setItemText(i, self._format_source_label(i, grid_size))
-            combo.blockSignals(False)
-            if current_data is not None:
-                restore_idx = combo.findData(current_data)
-                if restore_idx >= 0:
-                    combo.setCurrentIndex(restore_idx)
-
     def _update_process_summary(self):
         """処理結果サマリを更新"""
         if not hasattr(self, 'lbl_process_summary'):

@@ -100,7 +100,7 @@ class Compositor:
         
         # RGB計算（ゼロ除算回避）
         rgb_out = np.zeros_like(rgb_base)
-        mask = alpha_out.squeeze() > 0
+        mask = alpha_out[:, :, 0] > 0  # squeeze() だと、高さ 1px の画像で縦の軸まで消えて落ちた
         
         # α_out > 0 のピクセルのみ計算
         rgb_out[mask] = (
@@ -113,23 +113,3 @@ class Compositor:
         
         # uint8に戻す
         return (result * 255.0).astype(np.uint8)
-
-    def composite_batch(
-        self,
-        base_image: np.ndarray,
-        masked_diffs: list
-    ) -> list:
-        """複数の差分画像を一括合成
-
-        Args:
-            base_image: ベース画像 (BGRA, uint8)
-            masked_diffs: マスク適用済み差分画像のリスト
-            
-        Returns:
-            合成画像のリスト
-        """
-        results = []
-        for diff in masked_diffs:
-            result = self.composite(base_image, diff)
-            results.append(result)
-        return results

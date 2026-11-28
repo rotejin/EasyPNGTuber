@@ -317,7 +317,7 @@ class PreviewWidget(QWidget):
         if self.base_image is None:
             return
 
-        pos = self.label.mapFrom(self, event.pos())
+        pos = self.label.mapFrom(self, event.position().toPoint())
         img_x, img_y = self.screen_to_image(pos.x(), pos.y())
 
         self.dragging = True
@@ -336,7 +336,7 @@ class PreviewWidget(QWidget):
         if not self.dragging or self.base_image is None:
             return
 
-        pos = self.label.mapFrom(self, event.pos())
+        pos = self.label.mapFrom(self, event.position().toPoint())
         img_x, img_y = self.screen_to_image(pos.x(), pos.y())
 
         if self.draw_mode == "roi_select":
@@ -354,7 +354,7 @@ class PreviewWidget(QWidget):
         if not self.dragging:
             return
 
-        pos = self.label.mapFrom(self, event.pos())
+        pos = self.label.mapFrom(self, event.position().toPoint())
         img_x, img_y = self.screen_to_image(pos.x(), pos.y())
 
         self.dragging = False

@@ -102,6 +102,7 @@ class MaskComposerRerunTest(unittest.TestCase):
 
         cls.mask_composer = mask_composer
         cls.settings_folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.settings_folder.cleanup)  # setUpClass が途中で失敗しても消す
         cls.app = QApplication.instance() or QApplication([])
 
         def temporary_settings(organization, application):
@@ -110,6 +111,7 @@ class MaskComposerRerunTest(unittest.TestCase):
 
         cls.patch = mock.patch.object(mask_composer, "QSettings", temporary_settings)
         cls.patch.start()
+        cls.addClassCleanup(cls.patch.stop)  # setUpClass が途中で失敗しても、差し替えを戻す
 
         cls.window = mask_composer.MaskComposerWindow()
         assert cls.window.settings.format() == QSettings.Format.IniFormat
@@ -123,8 +125,6 @@ class MaskComposerRerunTest(unittest.TestCase):
         wait_until_processed(cls.window, cls.app)
         cls.window.close()
         cls.app.processEvents()
-        cls.patch.stop()
-        cls.settings_folder.cleanup()
 
     def setUp(self):
         self.window.mask_canvas.clear_mask()
@@ -208,6 +208,7 @@ class MaskComposerPreviewTest(unittest.TestCase):
 
         cls.mask_composer = mask_composer
         cls.settings_folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.settings_folder.cleanup)  # setUpClass が途中で失敗しても消す
         cls.app = QApplication.instance() or QApplication([])
 
         def temporary_settings(organization, application):
@@ -216,6 +217,7 @@ class MaskComposerPreviewTest(unittest.TestCase):
 
         cls.patch = mock.patch.object(mask_composer, "QSettings", temporary_settings)
         cls.patch.start()
+        cls.addClassCleanup(cls.patch.stop)  # setUpClass が途中で失敗しても、差し替えを戻す
 
         cls.window = mask_composer.MaskComposerWindow()
         assert cls.window.settings.format() == QSettings.Format.IniFormat
@@ -229,8 +231,6 @@ class MaskComposerPreviewTest(unittest.TestCase):
         wait_until_processed(cls.window, cls.app)
         cls.window.close()
         cls.app.processEvents()
-        cls.patch.stop()
-        cls.settings_folder.cleanup()
 
     def setUp(self):
         window = self.window

@@ -121,6 +121,7 @@ class PartsMixerTest(unittest.TestCase):
 
         cls.parts_mixer = parts_mixer
         cls.settings_folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.settings_folder.cleanup)  # setUpClass が途中で失敗しても消す
         cls.app = QApplication.instance() or QApplication([])
 
         def temporary_settings(organization, application):
@@ -129,6 +130,7 @@ class PartsMixerTest(unittest.TestCase):
 
         cls.patch = mock.patch.object(parts_mixer, "QSettings", temporary_settings)
         cls.patch.start()
+        cls.addClassCleanup(cls.patch.stop)  # setUpClass が途中で失敗しても、差し替えを戻す
 
         cls.window = parts_mixer.PartsMixerWindow()
         assert cls.window.settings.format() == QSettings.Format.IniFormat
@@ -149,8 +151,6 @@ class PartsMixerTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.window.close()
         cls.app.processEvents()
-        cls.patch.stop()
-        cls.settings_folder.cleanup()
 
     def test_default_sources_match_the_sample_sheet(self):
         # 左下（index 2）は目だけ、右上（index 1）は口だけが、左上と違う
@@ -235,6 +235,7 @@ class MaskKeepingTest(unittest.TestCase):
 
         cls.parts_mixer = parts_mixer
         cls.settings_folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.settings_folder.cleanup)  # setUpClass が途中で失敗しても消す
         cls.app = QApplication.instance() or QApplication([])
 
         def temporary_settings(organization, application):
@@ -243,6 +244,7 @@ class MaskKeepingTest(unittest.TestCase):
 
         cls.patch = mock.patch.object(parts_mixer, "QSettings", temporary_settings)
         cls.patch.start()
+        cls.addClassCleanup(cls.patch.stop)  # setUpClass が途中で失敗しても、差し替えを戻す
 
         cls.window = parts_mixer.PartsMixerWindow()
         assert cls.window.settings.format() == QSettings.Format.IniFormat
@@ -256,8 +258,6 @@ class MaskKeepingTest(unittest.TestCase):
         wait_until_processed(cls.window, cls.app)
         cls.window.close()
         cls.app.processEvents()
-        cls.patch.stop()
-        cls.settings_folder.cleanup()
 
     def setUp(self):
         # 位置合わせの直後と同じ、初期の割り当て・マスクなしに戻してから、目と口を 1 回ずつなぞる

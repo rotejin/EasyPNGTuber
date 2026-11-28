@@ -215,7 +215,6 @@ class MaskComposerWindow(QMainWindow):
         self.source_image: Optional[np.ndarray] = None
         self.source_path: str = ''
         self.items: List[SliceItem] = []
-        self.mask: Optional[np.ndarray] = None
         self.current_job_id: int = 0
         self.worker: Optional[SliceAlignWorker] = None
         self.compositor = Compositor(CompositeConfig())
@@ -911,7 +910,6 @@ class MaskComposerWindow(QMainWindow):
         self.lbl_preview_zoom.setText(f'{int(self.preview_zoom_level * 100)}%')
 
     def _on_mask_changed(self, mask: np.ndarray):
-        self.mask = mask
         self._schedule_previews()
 
     def _schedule_previews(self):
