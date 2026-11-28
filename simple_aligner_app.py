@@ -19,6 +19,7 @@ from PySide6.QtCore import Qt, Signal, QPoint, QMimeData, QSettings
 from PySide6.QtGui import QPixmap, QMouseEvent, QDragEnterEvent, QDropEvent
 
 from aligner import Aligner, AlignConfig
+from qt_japanese import use_japanese_qt_texts
 from cv2_utils import (
     load_image,
     save_image,
@@ -1203,6 +1204,7 @@ class SimpleAlignerWindow(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+    use_japanese_qt_texts(app)  # 確認の窓の「Yes」「No」などを「はい」「いいえ」に
     app.setApplicationName("Simple Aligner")
     app.setStyle("Fusion")
 

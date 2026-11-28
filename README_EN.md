@@ -252,6 +252,7 @@ EasyPNGTuber/
 ├── cv2_utils.py          # OpenCV utilities
 ├── mask_canvas.py        # Mask canvas UI
 ├── preview_widget.py     # Preview UI
+├── qt_japanese.py        # Japanese texts for Qt's standard buttons
 ├── gemini_prompt.txt     # AI prompt
 ├── pyproject.toml        # Dependency definitions
 ├── uv.lock               # Locked dependency versions

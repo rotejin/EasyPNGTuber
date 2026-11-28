@@ -56,6 +56,11 @@ Fixed in Mask Composer: after changing the grid size (for example 2x2 → 3x3 �
 
 Internal clean-up (no change in use): removed unused code (including `convert_from_qimage`, which always failed with PySide6), fixed compositing of images one pixel tall, replaced the deprecated `QMouseEvent.pos()`, run CI on Python 3.10 and 3.14 with a pinned uv, and made the test clean-up more robust.
 
+- 表示の細かいずれを直した: GridTiler の「出力サイズ」の表示が、実際に保存される大きさと 1px ずれることがあった（例: 1700x1000 の 2x2 で、表示 2400x1411・保存 2400x1410）。Parts Mixer で「フィット」のあとに縮小を押すと、合わせた倍率より大きくなっていた（倍率の表示も、Mask Composer と同じく % にした）。確認の窓のボタンなど、Qt の標準の文字を日本語にした（「Yes」「No」→「はい」「いいえ」。4 つのツールすべて）。
+- これらを見張るテスト（`tests/test_display_details.py`）を足した。
+
+Fixed small display issues: GridTiler's "output size" could differ by one pixel from the size actually saved (for example 2400x1411 shown, 2400x1410 saved for a 1700x1000 image in 2x2); in Parts Mixer, zooming out right after "fit" made the previews larger than the fitted size (the zoom label now shows a percentage, as in Mask Composer); and Qt's standard texts such as the Yes/No buttons are now in Japanese in all four tools. Added tests.
+
 ## [1.1.0] - 2026-11-28
 
 ### 直した不具合（Parts Mixer）

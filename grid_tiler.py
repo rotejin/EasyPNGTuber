@@ -19,6 +19,7 @@ from PySide6.QtCore import Qt
 # パスを追加
 sys.path.insert(0, str(Path(__file__).parent))
 
+from qt_japanese import use_japanese_qt_texts
 from cv2_utils import load_image_as_bgra, save_image
 
 
@@ -151,21 +152,28 @@ class GridTilerWindow(QMainWindow):
         if self.source_image is not None:
             self._update_output_info()
 
+    def _cell_size(self) -> tuple:
+        """並べる 1 枚の大きさ（幅, 高さ）と、縮小する前の全体の大きさ（幅, 高さ）・縮小率。
+
+        2400px を超える時は、先に 1 枚を縮めてから並べる（OOM 対策）ので、保存される画像は
+        「縮めた 1 枚の大きさ × 分割数」。表示と保存で、この同じ計算を使う（前は表示だけ
+        全体を縮めた大きさで計算していて、1px ずれることがあった）。
+        """
+        grid_size = self.combo_grid.currentData()
+        h, w = self.source_image.shape[:2]
+        tiled_w, tiled_h = w * grid_size, h * grid_size
+        scale = min(self.MAX_OUTPUT_SIZE / tiled_h, self.MAX_OUTPUT_SIZE / tiled_w, 1.0)
+        if scale < 1.0:
+            return max(1, int(w * scale)), max(1, int(h * scale)), tiled_w, tiled_h, scale
+        return w, h, tiled_w, tiled_h, scale
+
     def _update_output_info(self):
         if self.source_image is None:
             return
 
         grid_size = self.combo_grid.currentData()
-        h, w = self.source_image.shape[:2]
-
-        # タイリング後のサイズ計算
-        tiled_h = h * grid_size
-        tiled_w = w * grid_size
-
-        # 2400px制限適用後のサイズ
-        scale = min(self.MAX_OUTPUT_SIZE / tiled_h, self.MAX_OUTPUT_SIZE / tiled_w, 1.0)
-        final_h = max(1, int(tiled_h * scale))
-        final_w = max(1, int(tiled_w * scale))
+        cell_w, cell_h, tiled_w, tiled_h, scale = self._cell_size()
+        final_w, final_h = cell_w * grid_size, cell_h * grid_size
 
         if scale < 1.0:
             self.lbl_output_size.setText(
@@ -178,20 +186,10 @@ class GridTilerWindow(QMainWindow):
     def _create_tiled_image(self) -> np.ndarray:
         """タイリング画像を生成（OOM対策: 先に縮小してからタイリング）"""
         grid_size = self.combo_grid.currentData()
-        h, w = self.source_image.shape[:2]
-
-        # タイリング後のサイズ計算
-        tiled_h = h * grid_size
-        tiled_w = w * grid_size
-
-        # 2400px制限のスケール計算
-        scale = min(self.MAX_OUTPUT_SIZE / tiled_h, self.MAX_OUTPUT_SIZE / tiled_w, 1.0)
+        cell_w, cell_h, _, _, scale = self._cell_size()
 
         # OOM対策: 縮小が必要な場合は先に元画像を縮小してからタイリング
         if scale < 1.0:
-            # 各セルの目標サイズを計算
-            cell_h = max(1, int(h * scale))
-            cell_w = max(1, int(w * scale))
             resized = cv2.resize(self.source_image, (cell_w, cell_h), interpolation=cv2.INTER_AREA)
             tiled = np.tile(resized, (grid_size, grid_size, 1))
         else:
@@ -229,6 +227,7 @@ class GridTilerWindow(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+    use_japanese_qt_texts(app)  # 確認の窓の「Yes」「No」などを「はい」「いいえ」に
     app.setApplicationName('Grid Tiler')
     app.setStyle('Fusion')
 
