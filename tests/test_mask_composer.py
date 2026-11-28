@@ -20,7 +20,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import numpy as np  # noqa: E402
 
-from test_parts_mixer import EYE_AREA, MOUTH_AREA, SAMPLE, changed, stroke, wait_until_processed  # noqa: E402
+from test_parts_mixer import (  # noqa: E402
+    EYE_AREA, MOUTH_AREA, SAMPLE, changed, processed_window, stroke, wait_until_processed,
+)
 
 
 def settle(app, seconds=0.5):
@@ -165,6 +167,27 @@ class MaskComposerRerunTest(unittest.TestCase):
         question.assert_not_called()
         wait_until_processed(self.window, self.app)
         self.assertEqual(len(self.window.items), 4)
+
+
+class MaskComposerRerunAfterGridChangeTest(unittest.TestCase):
+    """分割サイズを変えて戻したあとのやり直しでも、描いたマスクがあれば確かめる（Codex の指摘）。"""
+
+    def test_rerun_after_changing_the_grid_and_back_asks_first(self):
+        import mask_composer
+
+        window, _ = processed_window(self, mask_composer, "MaskComposerWindow")
+        stroke(window.mask_canvas, EYE_AREA)
+        mask = window.mask_canvas.get_mask()
+        window.combo_grid.setCurrentIndex(1)
+        window.combo_grid.setCurrentIndex(0)
+        self.assertEqual(window.items, [])
+        worker = window.worker
+        with mock.patch.object(mask_composer.QMessageBox, "question",
+                               return_value=mask_composer.QMessageBox.StandardButton.No) as question:
+            window._execute_process()
+        question.assert_called_once()
+        self.assertIs(window.worker, worker)  # 処理は始まっていない
+        self.assertTrue(np.array_equal(window.mask_canvas.mask, mask))
 
 
 class MaskComposerPreviewTest(unittest.TestCase):

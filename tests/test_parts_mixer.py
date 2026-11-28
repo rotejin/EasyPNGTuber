@@ -49,6 +49,48 @@ def wait_until_processed(window, app):
     assert window.worker is None or not window.worker.isRunning(), "位置合わせが終わりませんでした"
 
 
+def collect_garbage_now():
+    """捨てた窓を、いま（ほかの処理のスレッドが動いていない時に）片付ける。
+
+    テストごとに作って捨てた窓が、あとの別のテストの位置合わせ（別のスレッド）の最中に
+    ガベージコレクションで片付けられると、テストの実行ごと止まった（Fatal Python error: Aborted。
+    2026-11-28、Windows・PySide6 6.12）。後始末の最後で片付けると止まらない。
+    TODO: 要確認 - なぜその瞬間に止まるのか（どの Qt の物の片付けか）は、突き止めていない。
+    アプリの中では窓を途中で捨てないので、テストの作りの問題として扱った。
+    """
+    import gc
+
+    gc.collect()
+
+
+def processed_window(test, module, window_class):
+    """設定を一時フォルダの INI に差し替えて窓を作り、サンプルで「分割＆位置合わせ」まで済ませる。
+
+    後始末（処理の終わりを待つ・窓を閉じる・捨てた窓を片付ける・設定を消す）は test に登録する。
+    """
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    folder = tempfile.TemporaryDirectory()
+    test.addCleanup(folder.cleanup)
+
+    def temporary_settings(organization, application):
+        return QSettings(os.path.join(folder.name, organization + "-" + application + ".ini"), QSettings.Format.IniFormat)
+
+    with mock.patch.object(module, "QSettings", temporary_settings):
+        window = getattr(module, window_class)()
+    assert window.settings.format() == QSettings.Format.IniFormat
+    test.addCleanup(collect_garbage_now)  # 後始末は逆順に走るので、これは閉じたあと
+    test.addCleanup(window.close)
+    test.addCleanup(wait_until_processed, window, app)
+    window._load_image(str(SAMPLE))
+    window._execute_process()
+    wait_until_processed(window, app)
+    assert window.items, "位置合わせが終わりませんでした"
+    return window, app
+
+
 def stroke(canvas, area):
     """マウスで、area の高さの真ん中を、左から右へ 1 回なぞる（押す → 動かす → 離す）。"""
     from PySide6.QtCore import QEvent, QPointF, Qt
@@ -312,6 +354,49 @@ class MaskKeepingTest(unittest.TestCase):
         question.assert_not_called()
         wait_until_processed(self.window, self.app)
         self.assertEqual(len(self.window.items), 4)
+
+
+class NewImageResetTest(unittest.TestCase):
+    """新しい画像を読んだら、キャンバス・プレビュー・「処理済み」の表示を、処理前の状態に戻す。
+
+    前は、前の画像とマスクがキャンバスに残り、ボタンも「処理済み（再実行）」のままだった。
+    やり直しの確認は「キャンバスにマスクがあるか」で決めるので、ここで空にしておかないと、
+    前の画像のマスクのことで確認が出てしまう。窓の状態を大きく変えるので、テストごとに新しい窓を使う。
+    """
+
+    def setUp(self):
+        import parts_mixer
+
+        self.module = parts_mixer
+        self.window, self.app = processed_window(self, parts_mixer, "PartsMixerWindow")
+        stroke(self.window.eye_canvas, EYE_AREA)
+        stroke(self.window.mouth_canvas, MOUTH_AREA)
+
+    def test_the_grid_is_fixed_to_2x2(self):
+        # Parts Mixer は 2x2 だけ（分割サイズを変えて結果が空になる道は無い。Mask Composer にはある）
+        grid = self.window.combo_grid
+        self.assertEqual([grid.itemData(i) for i in range(grid.count())], [2])
+
+    def test_loading_a_new_image_resets_the_canvases_and_does_not_ask(self):
+        window, module = self.window, self.module
+        window._do_update_previews()  # プレビューは処理の 0.2 秒後に作られるので、ここで作っておく
+        self.assertTrue(all(preview.base_image is not None for preview in window.quad_preview._previews))
+        self.assertEqual(window.btn_process.text(), "[OK] 処理済み（再実行）")
+        with tempfile.TemporaryDirectory() as folder:
+            copy = os.path.join(folder, "another_sheet.png")
+            Path(copy).write_bytes(SAMPLE.read_bytes())
+            window._load_image(copy)
+        for canvas in (window.eye_canvas, window.mouth_canvas):
+            self.assertFalse(canvas.has_mask())
+            self.assertEqual(canvas._history, [])
+            self.assertIsNone(canvas._overlay_image)
+        self.assertTrue(all(preview.base_image is None for preview in window.quad_preview._previews))
+        self.assertEqual(window.btn_process.text(), "分割＆位置合わせ")
+        with mock.patch.object(module.QMessageBox, "question") as question:
+            window._execute_process()
+        question.assert_not_called()
+        wait_until_processed(window, self.app)
+        self.assertEqual(len(window.items), 4)
 
 
 if __name__ == "__main__":
