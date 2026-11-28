@@ -29,6 +29,7 @@ from aligner import Aligner, AlignConfig
 from compositor import Compositor, CompositeConfig
 from mask_canvas import MaskCanvas
 from preview_widget import PreviewWidget
+from qt_japanese import use_japanese_qt_texts
 from cv2_utils import (
     load_image_as_bgra,
     save_image,
@@ -1492,6 +1493,7 @@ class MaskComposerWindow(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+    use_japanese_qt_texts(app)  # 確認の窓の「Yes」「No」などを「はい」「いいえ」に
     app.setApplicationName('Mask Composer')
     app.setStyle('Fusion')
 

@@ -252,6 +252,7 @@ EasyPNGTuber/
 ├── cv2_utils.py          # OpenCVユーティリティ
 ├── mask_canvas.py        # マスクキャンバスUI
 ├── preview_widget.py     # プレビューUI
+├── qt_japanese.py        # Qt の標準のボタンを日本語に
 ├── gemini_prompt.txt     # AI用プロンプト
 ├── pyproject.toml        # 依存パッケージ定義
 ├── uv.lock               # 依存パッケージの固定バージョン

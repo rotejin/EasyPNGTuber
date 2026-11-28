@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from compositor import Compositor, CompositeConfig
 from mask_canvas import MaskCanvas
 from preview_widget import PreviewWidget
+from qt_japanese import use_japanese_qt_texts
 from cv2_utils import (
     load_image_as_bgra,
     save_image,
@@ -191,6 +192,13 @@ class QuadPreviewWidget(QWidget):
         """全プレビューをウィンドウにフィット"""
         for preview in self._previews:
             preview.fit_to_window()
+
+    def current_scale(self) -> Optional[float]:
+        """表示中の倍率（画像が 1 枚も無ければ None）"""
+        for preview in self._previews:
+            if preview.base_image is not None:
+                return preview.scale
+        return None
 
 
 class PartsMixerWindow(QMainWindow):
@@ -1076,13 +1084,18 @@ class PartsMixerWindow(QMainWindow):
         self._apply_preview_zoom()
 
     def _preview_zoom_out(self):
-        self.preview_zoom_level = max(0.25, self.preview_zoom_level / 1.25)
+        # 下限はプレビューの下限（PreviewWidget.min_scale）と同じ。画面に合わせた倍率が 25% を
+        # 切っていても、縮小を押して逆に大きくならないように
+        self.preview_zoom_level = max(0.1, self.preview_zoom_level / 1.25)
         self._apply_preview_zoom()
 
     def _preview_fit(self):
         self.quad_preview.fit_to_window()
-        self.preview_zoom_level = 1.0
-        self.lbl_preview_zoom.setText('Fit')
+        # 実際に合わせた倍率を覚える（前は 1.0 に戻していたので、合わせた直後に縮小を押すと、
+        # 合わせた倍率より大きくなった）。表示も Mask Composer と同じく % にする
+        scale = self.quad_preview.current_scale()
+        self.preview_zoom_level = scale if scale is not None else 1.0
+        self.lbl_preview_zoom.setText(f'{int(self.preview_zoom_level * 100)}%')
 
     def _apply_preview_zoom(self):
         self.quad_preview.set_scale(self.preview_zoom_level)
@@ -1241,6 +1254,7 @@ class PartsMixerWindow(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+    use_japanese_qt_texts(app)  # 確認の窓の「Yes」「No」などを「はい」「いいえ」に
     app.setApplicationName('Parts Mixer')
     app.setStyle('Fusion')
 
