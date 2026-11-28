@@ -46,6 +46,12 @@ Fixed: "save all" in SimpleAligner and Mask Composer overwrote existing files wi
 
 Fixed in SimpleAligner: after changing the base image, the results aligned to the previous base were kept, and "save all" mixed them with the new base. They are now cleared (the difference images stay in the list; reopening an image identical to the current base keeps them); the alignment region is cleared only when the size changes (before, it stayed and could fall outside a smaller base, so every alignment failed). The preview is redrawn after "retry low scores only", the zoom label shows the fitted scale after loading a base, a region dragged past the edges of the image is clipped before its size is checked, and the "needs adjustment" count uses the same rule as "retry low scores only". Added tests.
 
+- Mask Composer: **分割サイズを変えたあとの「分割＆位置合わせ」で、描いたマスクが何も言わずに消えていた**のを直した（2x2 → 3x3 → 2x2 と戻した時など）。やり直しの確認を、処理の結果があるかではなく、キャンバスにマスクが描いてあるかで決めます（Parts Mixer も同じ形にした）。
+- Parts Mixer: 新しい画像を読んだ時に、目・口のキャンバス・4 パターンのプレビュー・「処理済み（再実行）」の表示を、処理前の状態に戻すようにした（Mask Composer と同じ）。前は、前の画像とマスクが残っていました。
+- これらを見張るテスト（`tests/test_mask_composer.py`・`tests/test_parts_mixer.py`）を足した。
+
+Fixed in Mask Composer: after changing the grid size (for example 2x2 → 3x3 → 2x2), "slice & align" silently cleared the drawn mask. The re-run question now depends on whether a mask is drawn on the canvas, not on whether results exist (Parts Mixer works the same way). Parts Mixer now resets the eye and mouth canvases, the four previews and the "done (re-run)" button when a new image is loaded, like Mask Composer; before, the previous image and its masks stayed. Added tests.
+
 ## [1.1.0] - 2026-11-28
 
 ### 直した不具合（Parts Mixer）

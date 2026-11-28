@@ -754,11 +754,13 @@ class MaskComposerWindow(QMainWindow):
         self.lbl_status.setStyleSheet('color: #60a5fa;')
 
     def _confirm_rerun_clears_mask(self) -> bool:
-        """処理済みの結果にマスクを描いてあれば、やり直す前に確かめる。
+        """キャンバスにマスクを描いてあれば、やり直す前に確かめる。
 
-        新しい画像の読み込み・分割サイズの変更のあとは、結果がもう捨てられているので聞かない。
+        処理の結果（items）があるかでは決めない。分割サイズを変えると items は空になるが、
+        キャンバスには描いたマスクが残っていて、処理が終わると消える。新しい画像を読んだ時は、
+        キャンバスを空にする（_load_image）ので、前の画像のマスクのことでは聞かない。
         """
-        if not self.items or not self.mask_canvas.has_mask():
+        if not self.mask_canvas.has_mask():
             return True
         reply = QMessageBox.question(
             self, '確認',

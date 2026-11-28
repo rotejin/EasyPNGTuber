@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np  # noqa: E402
 
 import cv2_utils  # noqa: E402
-from test_parts_mixer import SAMPLE, wait_until_processed  # noqa: E402
+from test_parts_mixer import SAMPLE, collect_garbage_now, wait_until_processed  # noqa: E402
 
 YES = None  # QMessageBox.StandardButton.Yes（Qt を読み込んでから入れる）
 NO = None
@@ -54,6 +54,7 @@ def open_window(test, module, window_class):
     with mock.patch.object(module, "QSettings", temporary_settings):
         window = getattr(module, window_class)()
     assert window.settings.format() == QSettings.Format.IniFormat
+    test.addCleanup(collect_garbage_now)  # 捨てた窓を、閉じたあと すぐ片付ける（理由は collect_garbage_now）
     test.addCleanup(window.close)
     return window
 

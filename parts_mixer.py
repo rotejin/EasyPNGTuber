@@ -600,6 +600,19 @@ class PartsMixerWindow(QMainWindow):
         # サムネイル表示
         self._update_drop_zone_thumbnail(image)
 
+        # 前の画像のキャンバス・プレビュー・「処理済み」の表示を、処理前の状態に戻す
+        # （Mask Composer と同じ。前は前の画像とマスクが残り、ボタンも「処理済み」のままだった）
+        self._preview_timer.stop()
+        blank = np.zeros((100, 100, 4), dtype=np.uint8)
+        for canvas in (self.eye_canvas, self.mouth_canvas):
+            canvas.set_overlay_image(None)
+            canvas.set_image(blank)
+        self.quad_preview.set_images([])
+        self.btn_process.setText('分割＆位置合わせ')
+        self.btn_process.setStyleSheet(
+            'background-color: #2563eb; color: white; font-weight: bold; padding: 8px;'
+        )
+
         self.btn_process.setEnabled(True)
         self.btn_save.setEnabled(False)
         self._disable_combos()
@@ -678,12 +691,13 @@ class PartsMixerWindow(QMainWindow):
         self.combo_grid.setEnabled(False)
 
     def _confirm_rerun_clears_masks(self) -> bool:
-        """処理済みの結果にマスクを描いてあれば、やり直す前に確かめる。
+        """キャンバスにマスクを描いてあれば、やり直す前に確かめる。
 
-        新しい画像の読み込み・分割サイズの変更のあとは、結果がもう捨てられているので聞かない。
+        Mask Composer と同じく、処理の結果（items）があるかでは決めない（Mask Composer では、
+        分割サイズを変えると items が空になっても、描いたマスクはキャンバスに残っていた。
+        Parts Mixer は 2x2 だけなので、その道は無い）。新しい画像を読んだ時は、キャンバスを
+        空にする（_load_image）ので、前の画像のマスクのことでは聞かない。
         """
-        if not self.items:
-            return True
         if not (self.eye_canvas.has_mask() or self.mouth_canvas.has_mask()):
             return True
         reply = QMessageBox.question(
