@@ -693,9 +693,10 @@ class PartsMixerWindow(QMainWindow):
     def _confirm_rerun_clears_masks(self) -> bool:
         """キャンバスにマスクを描いてあれば、やり直す前に確かめる。
 
-        処理の結果（items）があるかでは決めない。分割サイズを変えると items は空になるが、
-        キャンバスには描いたマスクが残っていて、処理が終わると消える。新しい画像を読んだ時は、
-        キャンバスを空にする（_load_image）ので、前の画像のマスクのことでは聞かない。
+        Mask Composer と同じく、処理の結果（items）があるかでは決めない（Mask Composer では、
+        分割サイズを変えると items が空になっても、描いたマスクはキャンバスに残っていた。
+        Parts Mixer は 2x2 だけなので、その道は無い）。新しい画像を読んだ時は、キャンバスを
+        空にする（_load_image）ので、前の画像のマスクのことでは聞かない。
         """
         if not (self.eye_canvas.has_mask() or self.mouth_canvas.has_mask()):
             return True
