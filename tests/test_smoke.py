@@ -2,14 +2,17 @@
 
     uv run python -m unittest discover -s tests -v
 
-画面は出しません（Qt の offscreen）。設定は一時フォルダへ保存するので、
-ふだん使っている設定（レジストリなど）には触りません。
+画面は出しません（Qt の offscreen）。各ツールの設定（QSettings）は、テストの間だけ
+一時フォルダの INI ファイルに差し替えるので、ふだん使っている設定（Windows では
+レジストリ）は読みも書きもしません。
 """
+import importlib
 import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -103,25 +106,47 @@ class WindowTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        from PySide6.QtCore import QSettings
         from PySide6.QtWidgets import QApplication
 
         cls.settings_folder = tempfile.TemporaryDirectory()
-        QSettings.setDefaultFormat(QSettings.Format.IniFormat)
-        QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, cls.settings_folder.name)
         cls.app = QApplication.instance() or QApplication([])
 
     @classmethod
     def tearDownClass(cls):
         cls.settings_folder.cleanup()
 
+    def temporary_settings(self, organization, application):
+        """QSettings("組織", "アプリ") の代わり。一時フォルダの INI ファイルを使う。
+
+        QSettings("組織", "アプリ") は、いつも OS の決まった場所（Windows ではレジストリ）を
+        使い、QSettings.setDefaultFormat() では変えられない。そのため、ツールの側の
+        QSettings を、この関数に差し替える。
+        """
+        from PySide6.QtCore import QSettings
+
+        path = os.path.join(self.settings_folder.name, organization + "-" + application + ".ini")
+        return QSettings(path, QSettings.Format.IniFormat)
+
     def open_and_close(self, module_name, class_name):
-        module = __import__(module_name)
-        window = getattr(module, class_name)()
-        window.show()
-        self.app.processEvents()
-        window.close()
-        self.app.processEvents()
+        from PySide6.QtCore import QSettings
+
+        module = importlib.import_module(module_name)
+        uses_settings = hasattr(module, "QSettings")
+        with mock.patch.object(module, "QSettings", self.temporary_settings, create=True):
+            window = getattr(module, class_name)()
+            if uses_settings:
+                # ふだんの設定に触っていないことを、保存先で確かめる
+                self.assertEqual(window.settings.format(), QSettings.Format.IniFormat)
+                folder = os.path.normcase(os.path.realpath(self.settings_folder.name))
+                saved_to = os.path.normcase(os.path.realpath(window.settings.fileName()))
+                self.assertTrue(saved_to.startswith(folder + os.sep), saved_to)
+            window.show()
+            self.app.processEvents()
+            window.close()
+            self.app.processEvents()
+            if uses_settings:
+                window.settings.sync()
+                self.assertTrue(os.path.isfile(window.settings.fileName()))
 
     def test_grid_tiler(self):
         self.open_and_close("grid_tiler", "GridTilerWindow")
