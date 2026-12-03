@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np  # noqa: E402
 
 from test_parts_mixer import (  # noqa: E402
-    EYE_AREA, MOUTH_AREA, SAMPLE, changed, processed_window, stroke, wait_until_processed,
+    EYE_AREA, MOUTH_AREA, SAMPLE, changed, processed_window, release_class_window, stroke, wait_until_processed,
 )
 
 
@@ -122,9 +122,7 @@ class MaskComposerRerunTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        wait_until_processed(cls.window, cls.app)
-        cls.window.close()
-        cls.app.processEvents()
+        release_class_window(cls)
 
     def setUp(self):
         self.window.mask_canvas.clear_mask()
@@ -371,9 +369,7 @@ class MaskComposerPreviewTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        wait_until_processed(cls.window, cls.app)
-        cls.window.close()
-        cls.app.processEvents()
+        release_class_window(cls)
 
     def setUp(self):
         window = self.window

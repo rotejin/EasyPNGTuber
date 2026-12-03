@@ -63,6 +63,20 @@ def collect_garbage_now():
     gc.collect()
 
 
+def release_class_window(cls):
+    """クラスで 1 つ使った窓（cls.window）を閉じ、クラスから外して、いま片付ける（tearDownClass 用）。
+
+    閉じるだけでクラスに持たせたままだと、窓は Python が終わる時（QApplication を消した後）に、
+    クラスの片付けと一緒に消される。ubuntu の Python 3.10 では、そこでメモリが壊れ、テストが
+    全部通った後に落ちた（double free or corruption。2026-12-03、PySide6 6.12）。
+    """
+    wait_until_processed(cls.window, cls.app)
+    cls.window.close()
+    cls.app.processEvents()
+    del cls.window
+    collect_garbage_now()
+
+
 def processed_window(test, module, window_class):
     """設定を一時フォルダの INI に差し替えて窓を作り、サンプルで「分割＆位置合わせ」まで済ませる。
 
@@ -149,8 +163,7 @@ class PartsMixerTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        cls.window.close()
-        cls.app.processEvents()
+        release_class_window(cls)
 
     def test_default_sources_match_the_sample_sheet(self):
         # 左下（index 2）は目だけ、右上（index 1）は口だけが、左上と違う
@@ -255,9 +268,7 @@ class MaskKeepingTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        wait_until_processed(cls.window, cls.app)
-        cls.window.close()
-        cls.app.processEvents()
+        release_class_window(cls)
 
     def setUp(self):
         # 位置合わせの直後と同じ、初期の割り当て・マスクなしに戻してから、目と口を 1 回ずつなぞる
