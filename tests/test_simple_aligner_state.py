@@ -15,6 +15,7 @@
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -37,6 +38,18 @@ def setUpModule():
     from PySide6.QtWidgets import QApplication
 
     QApplication.instance() or QApplication([])
+
+
+def wait_for_alignment(window, seconds=120):
+    """位置合わせ（別のスレッド）が終わって、結果が窓に届くまで、Qt のイベントを回す。"""
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    deadline = time.time() + seconds
+    while window.align_job is not None and time.time() < deadline:
+        app.processEvents()
+        time.sleep(0.005)
+    assert window.align_job is None, "位置合わせが終わりませんでした"
 
 
 class SimpleAlignerStateTest(unittest.TestCase):
@@ -76,6 +89,7 @@ class SimpleAlignerStateTest(unittest.TestCase):
     def align_all(self):
         with mock.patch.object(self.module.QMessageBox, "information"):
             self.window._align_all()
+            wait_for_alignment(self.window)
         self.assertTrue(all(item.aligned_image is not None for item in self.window.images))
 
     def test_changing_the_base_clears_the_old_results(self):
@@ -133,6 +147,8 @@ class SimpleAlignerStateTest(unittest.TestCase):
         self.window.current_index = 0
         with mock.patch.object(self.module.QMessageBox, "warning"):
             self.window._align_current()
+            wait_for_alignment(self.window)
+        self.assertIsNotNone(self.window.images[0].aligned_image)
         self.assertNotEqual(self.window.images[0].alignment_error, "ORB特徴点検出失敗")
 
     def test_the_zoom_label_shows_the_fitted_scale(self):
@@ -152,6 +168,7 @@ class SimpleAlignerStateTest(unittest.TestCase):
         stale = window.preview.overlay_image
         with mock.patch.object(self.module.QMessageBox, "information"):
             window._align_low_score_only()
+            wait_for_alignment(window)
         self.assertTrue(item.alignment_success)
         self.assertIsNot(window.preview.overlay_image, stale, "プレビューが、再試行の前の絵のまま")
         self.assertIs(window.preview.overlay_image, item.aligned_image)

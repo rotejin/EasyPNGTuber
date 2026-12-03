@@ -4,8 +4,10 @@ Simple Aligner - 位置合わせ専用モジュール
 """
 import os
 import sys
+import warnings
 import cv2
 import numpy as np
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, List
 
@@ -15,7 +17,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QGroupBox, QSplitter, QScrollArea, QProgressDialog,
     QCheckBox, QSpinBox, QDoubleSpinBox
 )
-from PySide6.QtCore import Qt, Signal, QPoint, QMimeData, QSettings
+from PySide6.QtCore import Qt, Signal, QPoint, QMimeData, QSettings, QThread
 from PySide6.QtGui import QPixmap, QMouseEvent, QDragEnterEvent, QDropEvent
 
 from aligner import Aligner, AlignConfig
@@ -48,6 +50,127 @@ class ImageItem:
         self.alignment_inliers: int = 0
         self.alignment_total_matches: int = 0
         self.alignment_error: str = ""
+
+    def set_alignment(self, outcome: "AlignOutcome"):
+        """位置合わせの結果を入れる（窓のスレッドで呼ぶ）"""
+        self.aligned_image = outcome.aligned_image
+        self.aligned_valid_mask = outcome.valid_mask
+        self.alignment_success = outcome.success
+        self.alignment_score = outcome.score
+        self.alignment_method = outcome.method
+        self.alignment_inliers = outcome.inliers
+        self.alignment_total_matches = outcome.total_matches
+        self.alignment_error = outcome.error
+
+
+@dataclass
+class AlignOutcome:
+    """1 枚の位置合わせの結果（ImageItem に入れる値）"""
+    aligned_image: np.ndarray
+    valid_mask: np.ndarray  # 255=有効領域
+    success: bool
+    score: float
+    method: str = ""
+    inliers: int = 0
+    total_matches: int = 0
+    error: str = ""
+
+    @classmethod
+    def failed(cls, image: np.ndarray, error: str) -> "AlignOutcome":
+        """位置合わせできなかった時の結果（変換の行列が出なかった時と同じく、元の画像のまま）"""
+        return cls(image.copy(), np.full(image.shape[:2], 255, dtype=np.uint8), False, 0.0, error=error)
+
+
+def align_to_base(aligner: Aligner, base_image: np.ndarray, image: np.ndarray,
+                  roi_mask: Optional[np.ndarray]) -> AlignOutcome:
+    """image を base_image に位置合わせする。窓の物には触らないので、別のスレッドから呼べる。"""
+    result = aligner.align(base_image, image, base_mask=roi_mask)
+    if result['matrix'] is not None:
+        h, w = base_image.shape[:2]
+        aligned, valid_mask = aligner.apply_transform_with_mask(image, result['matrix'], (w, h))
+    else:
+        # 変換の行列が出なかった時は、元の画像のまま
+        aligned, valid_mask = image.copy(), np.full(image.shape[:2], 255, dtype=np.uint8)
+    return AlignOutcome(
+        aligned_image=aligned,
+        valid_mask=valid_mask,
+        success=bool(result['success']),
+        score=result['score'],
+        method=result.get('method', ''),
+        inliers=int(result.get('inliers', 0)),
+        total_matches=int(result.get('total_matches', 0)),
+        error=result.get('error_message', ''),
+    )
+
+
+class AlignWorker(QThread):
+    """位置合わせを、窓とは別のスレッドで 1 枚ずつ行う。
+
+    前は窓のスレッドで位置合わせしていたので、その間は窓が固まり、進み具合も 1 枚ごとにしか
+    変わらなかった。窓の物（ImageItem・ウィジェット）には触らず、始める時に受け取った画像だけを
+    使う。1 枚ごとの結果を item_done で窓に返し（窓の側で ImageItem に入れる）、最後に all_done で
+    知らせる。止める合図は 1 枚ごとに見るので、いま位置合わせしている 1 枚が終わったところで止まる。
+    知らせの名前は、QThread がもともと持つ finished（スレッドが終わった合図）とは別にする。
+    """
+    item_started = Signal(int, int, str)  # (何枚目か（0 から）, 全部の枚数, 画像の名前)
+    item_done = Signal(object, object)    # (ImageItem, AlignOutcome)
+    all_done = Signal(int, int)           # (位置合わせした枚数, 全部の枚数)
+
+    def __init__(self, base_image: np.ndarray, roi_mask: Optional[np.ndarray],
+                 items: List[ImageItem], parent=None):
+        super().__init__(parent)
+        self.base_image = base_image
+        self.roi_mask = roi_mask
+        # 画像と名前は、ここ（窓のスレッド）で受け取っておく。別のスレッドから ImageItem を読まない
+        self.jobs = [(item, item.image, item.name) for item in items]
+        self.aligner = Aligner(AlignConfig())
+
+    def run(self):
+        done = 0
+        try:
+            for position, (item, image, name) in enumerate(self.jobs):
+                if self.isInterruptionRequested():
+                    break
+                self.item_started.emit(position, len(self.jobs), name)
+                try:
+                    outcome = align_to_base(self.aligner, self.base_image, image, self.roi_mask)
+                except Exception as e:  # 1 枚の失敗で、残りを止めない
+                    outcome = AlignOutcome.failed(image, f"エラー: {e}")
+                self.item_done.emit(item, outcome)
+                done += 1
+        finally:
+            # 何があっても、終わったことは知らせる（知らせないと、窓が「処理中」のままになる）
+            self.all_done.emit(done, len(self.jobs))
+
+    def stop_and_wait(self):
+        """止める合図を出し、窓への知らせを外して、スレッドが終わるまで待つ（窓を閉じる時用）。
+
+        時間は区切らない。区切ると、時間切れの時に、動いているスレッドが壊されて落ちる
+        （QThread: Destroyed while thread is still running）。待つのは、いま位置合わせ
+        している 1 枚が終わるまで。
+        """
+        if not self.isRunning():
+            return
+        self.requestInterruption()
+        with warnings.catch_warnings():
+            # つながっていないシグナルを外すと、PySide6 が RuntimeWarning を出す（害はない）
+            warnings.simplefilter("ignore", RuntimeWarning)
+            for signal in (self.item_started, self.item_done, self.all_done):
+                signal.disconnect()
+        self.wait()
+
+
+@dataclass
+class AlignJob:
+    """窓の側で覚えておく、いま動いている位置合わせの様子"""
+    kind: str  # "current"（選んでいる 1 枚）・"all"（一括）・"retry"（低スコアのみ再試行）
+    items: List[ImageItem]
+    done: int = 0
+    succeeded: int = 0
+
+    @property
+    def total(self) -> int:
+        return len(self.items)
 
 
 class SimplePreviewWidget(QWidget):
@@ -256,8 +379,10 @@ class SimpleAlignerWindow(QMainWindow):
         self.current_index: int = -1
         self.roi: Optional[tuple] = None
 
-        # アライナー
-        self.aligner = Aligner(AlignConfig())
+        # 位置合わせは別のスレッド（AlignWorker）で行う。動いている間は align_job に様子を覚える
+        self.worker: Optional[AlignWorker] = None
+        self.progress: Optional[QProgressDialog] = None
+        self.align_job: Optional[AlignJob] = None
 
         # 設定保存
         self.settings = QSettings("EasyPNGTuber", "SimpleAligner")
@@ -339,7 +464,7 @@ class SimpleAlignerWindow(QMainWindow):
         roi_layout.addWidget(self.lbl_roi)
 
         self.btn_roi_clear = QPushButton("クリア")
-        self.btn_roi_clear.clicked.connect(self._clear_roi)
+        self.btn_roi_clear.clicked.connect(self._on_clear_roi_clicked)
         self.btn_roi_clear.setEnabled(False)
         roi_layout.addWidget(self.btn_roi_clear)
 
@@ -364,7 +489,7 @@ class SimpleAlignerWindow(QMainWindow):
         self.spin_retry_threshold.setRange(0.0, 1.0)
         self.spin_retry_threshold.setSingleStep(0.05)
         self.spin_retry_threshold.setDecimals(2)
-        self.spin_retry_threshold.setValue(max(0.6, self.aligner.config.success_score_threshold))
+        self.spin_retry_threshold.setValue(max(0.6, AlignConfig().success_score_threshold))
         self.spin_retry_threshold.valueChanged.connect(self._on_retry_threshold_changed)
         retry_threshold_layout.addWidget(self.spin_retry_threshold)
         align_layout.addLayout(retry_threshold_layout)
@@ -473,6 +598,8 @@ class SimpleAlignerWindow(QMainWindow):
             event.acceptProposedAction()
 
     def dropEvent(self, event: QDropEvent):
+        if self._refuse_while_aligning():
+            return
         urls = event.mimeData().urls()
         if not urls:
             return
@@ -541,6 +668,8 @@ class SimpleAlignerWindow(QMainWindow):
             )
 
     def _load_base_image(self):
+        if self._refuse_while_aligning():
+            return
         start_dir = self._last_base_dir or self._last_add_dir or ""
         path, _ = QFileDialog.getOpenFileName(
             self, "ベース画像を選択", start_dir, "Images (*.png *.jpg *.jpeg *.bmp *.webp)"
@@ -599,6 +728,8 @@ class SimpleAlignerWindow(QMainWindow):
             self.statusBar().showMessage("ベース画像を変えたので、位置合わせの結果を消しました。位置合わせをやり直してください")
 
     def _add_images(self):
+        if self._refuse_while_aligning():
+            return
         start_dir = self._last_add_dir or self._last_base_dir or ""
         paths, _ = QFileDialog.getOpenFileNames(
             self, "差分画像を追加", start_dir, "Images (*.png *.jpg *.jpeg *.bmp *.webp)"
@@ -611,6 +742,8 @@ class SimpleAlignerWindow(QMainWindow):
         self._warn_unreadable(unreadable)
 
     def _clear_images(self):
+        if self._refuse_while_aligning():
+            return
         self.images.clear()
         self.image_list.clear()
         self.current_index = -1
@@ -714,6 +847,8 @@ class SimpleAlignerWindow(QMainWindow):
             self._update_current_detail(self.images[self.current_index])
 
     def _start_roi_select(self):
+        if self._refuse_while_aligning():
+            return
         if self.base_image is None:
             QMessageBox.warning(self, "警告", "先にベース画像を選択してください")
             return
@@ -743,6 +878,11 @@ class SimpleAlignerWindow(QMainWindow):
         self.btn_roi_clear.setEnabled(True)
         self.statusBar().showMessage(f"位置合わせ領域: ({x}, {y}) - {w}x{h}")
 
+    def _on_clear_roi_clicked(self):
+        if self._refuse_while_aligning():
+            return
+        self._clear_roi()
+
     def _clear_roi(self):
         self.roi = None
         self.preview.clear_roi()
@@ -752,6 +892,8 @@ class SimpleAlignerWindow(QMainWindow):
 
     def _set_center_roi(self):
         """顔領域を想定した中央ROIを自動設定"""
+        if self._refuse_while_aligning():
+            return
         if self.base_image is None:
             QMessageBox.warning(self, "警告", "先にベース画像を選択してください")
             return
@@ -808,6 +950,8 @@ class SimpleAlignerWindow(QMainWindow):
 
     def _align_low_score_only(self):
         """低スコア・失敗画像のみ再試行"""
+        if self._refuse_while_aligning():
+            return
         if self.base_image is None:
             QMessageBox.warning(self, "警告", "ベース画像を選択してください")
             return
@@ -817,35 +961,7 @@ class SimpleAlignerWindow(QMainWindow):
             QMessageBox.information(self, "情報", "再試行が必要な画像はありません")
             return
 
-        progress = QProgressDialog("再試行中...", "キャンセル", 0, len(issue_indices), self)
-        progress.setWindowModality(Qt.WindowModality.WindowModal)
-
-        success_count = 0
-        for pos, idx in enumerate(issue_indices):
-            if progress.wasCanceled():
-                break
-            progress.setValue(pos)
-            item = self.images[idx]
-            progress.setLabelText(f"再試行: {item.name}")
-            success = self._align_image(item)
-            self._update_list_item(idx)
-            if success:
-                success_count += 1
-
-        progress.setValue(len(issue_indices))
-        self._update_trim_info_label()
-        self._update_status_summary()
-        if 0 <= self.current_index < len(self.images):
-            item = self.images[self.current_index]
-            # 選んでいる画像のプレビューも、新しい結果に描き直す（前は再試行の前の絵のままだった）
-            self.preview.set_overlay_image(item.aligned_image if item.aligned_image is not None else item.image)
-            self._update_current_detail(item)
-
-        QMessageBox.information(
-            self, "完了",
-            f"低スコア再試行完了\n成功: {success_count}/{len(issue_indices)}\n"
-            f"しきい値: {self.spin_retry_threshold.value():.2f}"
-        )
+        self._start_alignment([self.images[i] for i in issue_indices], "retry")
 
     def _zoom_in(self):
         self.preview.scale = min(SimplePreviewWidget.MAX_SCALE, self.preview.scale * 1.25)
@@ -923,34 +1039,9 @@ class SimpleAlignerWindow(QMainWindow):
         mask[y:y+h, x:x+w] = 255
         return mask
 
-    def _align_image(self, item: ImageItem) -> bool:
-        if self.base_image is None or item.image is None:
-            return False
-
-        mask = self._create_roi_mask()
-        result = self.aligner.align(self.base_image, item.image, base_mask=mask)
-
-        item.alignment_success = bool(result['success'])
-        item.alignment_score = result['score']
-        item.alignment_method = result.get('method', '')
-        item.alignment_inliers = int(result.get('inliers', 0))
-        item.alignment_total_matches = int(result.get('total_matches', 0))
-        item.alignment_error = result.get('error_message', '')
-
-        if result['matrix'] is not None:
-            h, w = self.base_image.shape[:2]
-            aligned, valid_mask = self.aligner.apply_transform_with_mask(
-                item.image, result['matrix'], (w, h)
-            )
-            item.aligned_image = aligned
-            item.aligned_valid_mask = valid_mask
-        else:
-            item.aligned_image = item.image.copy()
-            item.aligned_valid_mask = np.full(item.image.shape[:2], 255, dtype=np.uint8)
-
-        return item.alignment_success
-
     def _align_current(self):
+        if self._refuse_while_aligning():
+            return
         if self.base_image is None:
             QMessageBox.warning(self, "警告", "ベース画像を選択してください")
             return
@@ -959,36 +1050,11 @@ class SimpleAlignerWindow(QMainWindow):
             QMessageBox.warning(self, "警告", "画像を選択してください")
             return
 
-        item = self.images[self.current_index]
-        success = self._align_image(item)
-
-        # リスト更新
-        self._update_list_item(self.current_index)
-
-        # プレビュー更新
-        self.preview.set_overlay_image(item.aligned_image)
-
-        method = item.alignment_method or "-"
-        self.lbl_align_status.setText(
-            f"{'成功' if success else '要調整'} (score={item.alignment_score:.2f}, method={method})"
-        )
-        if success:
-            self.lbl_align_status.setStyleSheet("color: #4ade80;")
-        elif item.alignment_score >= self.spin_retry_threshold.value():
-            self.lbl_align_status.setStyleSheet("color: #fbbf24;")
-        else:
-            self.lbl_align_status.setStyleSheet("color: #f87171;")
-
-        if not success:
-            self.statusBar().showMessage("要調整: ROIを顔中心に絞って再試行、または「低スコアのみ再試行」を実行してください")
-        else:
-            self.statusBar().showMessage("位置合わせ成功")
-
-        self._update_current_detail(item)
-        self._update_trim_info_label()
-        self._update_status_summary()
+        self._start_alignment([self.images[self.current_index]], "current")
 
     def _align_all(self):
+        if self._refuse_while_aligning():
+            return
         if self.base_image is None:
             QMessageBox.warning(self, "警告", "ベース画像を選択してください")
             return
@@ -997,44 +1063,151 @@ class SimpleAlignerWindow(QMainWindow):
             QMessageBox.warning(self, "警告", "画像を追加してください")
             return
 
-        progress = QProgressDialog("位置合わせ中...", "キャンセル", 0, len(self.images), self)
-        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        self._start_alignment(list(self.images), "all")
 
-        success_count = 0
-        for i, item in enumerate(self.images):
-            if progress.wasCanceled():
-                break
+    # === 位置合わせ（別のスレッド） ===
 
-            progress.setValue(i)
-            progress.setLabelText(f"位置合わせ中: {item.name}")
+    def _refuse_while_aligning(self) -> bool:
+        """位置合わせの処理中なら、そう知らせて True を返す（呼んだ側は、何もせずに戻る）。
 
-            success = self._align_image(item)
-            if success:
-                success_count += 1
+        処理中に、ベース・差分画像・位置合わせ領域を変えたり保存したりすると、結果と入力が
+        食い違うので断る。一括と再試行の間は、進捗の窓が窓全体を止めるが、「選択画像を位置合わせ」の
+        間と、キャンセルを押してから いまの 1 枚が終わるまでの間は、窓を操作できる。
+        """
+        if self.align_job is None:
+            return False
+        self.statusBar().showMessage("位置合わせの処理中です。終わるまでお待ちください")
+        return True
 
-            # リスト更新
-            self._update_list_item(i)
+    def _start_alignment(self, items: List[ImageItem], kind: str):
+        """items の位置合わせを、別のスレッドで始める（kind は AlignJob.kind）"""
+        items = [item for item in items if item.image is not None]  # 一覧には読めた画像しか入れないが、念のため
+        if not items:
+            return
+        worker = AlignWorker(self.base_image, self._create_roi_mask(), items)
+        worker.item_started.connect(self._on_align_item_started)
+        worker.item_done.connect(self._on_align_item_done)
+        worker.all_done.connect(self._on_align_all_done)
+        self.worker = worker
+        self.align_job = AlignJob(kind=kind, items=list(items))
 
-        progress.setValue(len(self.images))
+        if kind == "current":
+            # 1 枚だけの時は、進捗の窓を出さない（窓は固まらないので、ほかの画像を見ていられる）
+            self.statusBar().showMessage(f"位置合わせ中: {items[0].name}")
+        else:
+            label = "再試行中..." if kind == "retry" else "位置合わせ中..."
+            self.progress = QProgressDialog(label, "キャンセル", 0, len(items), self)
+            self.progress.setWindowModality(Qt.WindowModality.WindowModal)
+            self.progress.setMinimumDuration(0)
+            # キャンセルは、この処理のスレッドにだけ伝える（いま位置合わせしている 1 枚が終わったら止まる）
+            self.progress.canceled.connect(worker.requestInterruption)
+            self.progress.setValue(0)
+        worker.start()
 
-        # 現在選択中の画像を更新
+    def _on_align_item_started(self, position: int, total: int, name: str):
+        if self.align_job is None or self.progress is None:
+            return
+        prefix = "再試行" if self.align_job.kind == "retry" else "位置合わせ中"
+        self.progress.setLabelText(f"{prefix}: {name}")
+        # 進捗の窓は窓を止める形（モーダル）なので、setValue の中でイベントが回る。最後に呼ぶ
+        self.progress.setValue(position)
+
+    def _on_align_item_done(self, item: ImageItem, outcome: AlignOutcome):
+        job = self.align_job
+        if job is None:
+            return
+        item.set_alignment(outcome)
+        job.done += 1
+        if outcome.success:
+            job.succeeded += 1
+        index = self._index_of(item)
+        if index is not None:
+            self._update_list_item(index)
+            if index == self.current_index:
+                # 選んでいる画像は、結果が出たらすぐ見せる
+                self.preview.set_overlay_image(item.aligned_image)
+                self._update_current_detail(item)
+        # 処理中も窓は描き直されるので、「実行済み」の数も 1 枚ごとに進める（前は窓が止まっていて見えなかった）。
+        # トリミング範囲は、全部の有効領域を重ねて計算するので、終わった時に 1 回だけ
+        self._update_status_summary()
+
+    def _on_align_all_done(self, done: int, total: int):
+        job = self.align_job
+        if job is None:
+            return
+        self.align_job = None
+        if self.worker is not None:
+            self.worker.wait()  # all_done は run の最後に出すので、すぐに終わる
+        if self.progress is not None:
+            self.progress.reset()  # 隠す（close は canceled を出すので使わない）
+            self.progress.deleteLater()
+            self.progress = None
+        stopped = done < total
+
+        # 選んでいる画像のプレビューと詳細を、新しい結果に描き直す
         if 0 <= self.current_index < len(self.images):
-            item = self.images[self.current_index]
-            self.preview.set_overlay_image(item.aligned_image)
-
-        QMessageBox.information(
-            self, "完了",
-            f"一括位置合わせ完了\n{success_count}/{len(self.images)}件成功"
-        )
-        self.statusBar().showMessage(
-            f"一括位置合わせ完了: 成功 {success_count}/{len(self.images)} / しきい値 {self.spin_retry_threshold.value():.2f}"
-        )
-        if 0 <= self.current_index < len(self.images):
-            self._update_current_detail(self.images[self.current_index])
+            current = self.images[self.current_index]
+            self.preview.set_overlay_image(current.aligned_image if current.aligned_image is not None else current.image)
+            self._update_current_detail(current)
         self._update_trim_info_label()
         self._update_status_summary()
 
+        threshold = self.spin_retry_threshold.value()
+        if job.kind == "current":
+            if done == 0:
+                return
+            item = job.items[0]
+            success = item.alignment_success
+            method = item.alignment_method or "-"
+            self.lbl_align_status.setText(
+                f"{'成功' if success else '要調整'} (score={item.alignment_score:.2f}, method={method})"
+            )
+            if success:
+                self.lbl_align_status.setStyleSheet("color: #4ade80;")
+            elif item.alignment_score >= threshold:
+                self.lbl_align_status.setStyleSheet("color: #fbbf24;")
+            else:
+                self.lbl_align_status.setStyleSheet("color: #f87171;")
+            if not success:
+                self.statusBar().showMessage("要調整: ROIを顔中心に絞って再試行、または「低スコアのみ再試行」を実行してください")
+            else:
+                self.statusBar().showMessage("位置合わせ成功")
+        elif job.kind == "all":
+            if stopped:
+                self.statusBar().showMessage(
+                    f"一括位置合わせを途中で止めました: {done}/{total}件を処理 / 成功 {job.succeeded}"
+                )
+                QMessageBox.information(
+                    self, "中止", f"一括位置合わせを途中で止めました\n{done}/{total}件を処理し、{job.succeeded}件成功"
+                )
+            else:
+                self.statusBar().showMessage(
+                    f"一括位置合わせ完了: 成功 {job.succeeded}/{total} / しきい値 {threshold:.2f}"
+                )
+                QMessageBox.information(self, "完了", f"一括位置合わせ完了\n{job.succeeded}/{total}件成功")
+        else:
+            if stopped:
+                QMessageBox.information(
+                    self, "中止",
+                    f"低スコア再試行を途中で止めました\n処理: {done}/{total}\n成功: {job.succeeded}\n"
+                    f"しきい値: {threshold:.2f}"
+                )
+            else:
+                QMessageBox.information(
+                    self, "完了",
+                    f"低スコア再試行完了\n成功: {job.succeeded}/{total}\nしきい値: {threshold:.2f}"
+                )
+
+    def _index_of(self, item: ImageItem) -> Optional[int]:
+        """一覧の中の item の位置（無ければ None）。同じ名前の別の画像と取り違えないよう、物そのもので探す"""
+        for index, candidate in enumerate(self.images):
+            if candidate is item:
+                return index
+        return None
+
     def _save_current(self):
+        if self._refuse_while_aligning():
+            return
         if self.current_index < 0 or self.current_index >= len(self.images):
             QMessageBox.warning(self, "警告", "画像を選択してください")
             return
@@ -1078,6 +1251,8 @@ class SimpleAlignerWindow(QMainWindow):
                 QMessageBox.warning(self, "エラー", f"保存に失敗しました:\n{e}")
 
     def _save_all(self):
+        if self._refuse_while_aligning():
+            return
         if self.base_image is None:
             QMessageBox.warning(self, "警告", "ベース画像がありません")
             return
@@ -1211,6 +1386,14 @@ class SimpleAlignerWindow(QMainWindow):
         self.settings.setValue("align/retry_threshold", self.spin_retry_threshold.value())
 
     def closeEvent(self, event):
+        # 位置合わせの処理中なら、いま位置合わせしている 1 枚が終わるまで待つ
+        # （待たずに閉じると、動いているスレッドが壊されて、アプリの終わりに落ちる）
+        if self.worker is not None:
+            self.worker.stop_and_wait()
+        self.align_job = None  # 外しそこねた知らせが、あとから届いても何もしない
+        if self.progress is not None:
+            self.progress.reset()
+            self.progress = None
         self._save_settings()
         super().closeEvent(event)
 
