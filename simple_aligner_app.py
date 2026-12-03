@@ -265,10 +265,12 @@ class SimplePreviewWidget(QWidget):
             if overlay.shape[:2] != display.shape[:2]:
                 overlay = cv2.resize(overlay, (display.shape[1], display.shape[0]))
             if len(overlay.shape) == 3 and overlay.shape[2] == 4:
-                alpha = overlay[:, :, 3:4].astype(float) / 255.0
-                overlay_rgb = overlay[:, :, :3].astype(float)
-                display = (display.astype(float) * (1 - alpha * 0.5) +
-                          overlay_rgb * alpha * 0.5).astype(np.uint8)
+                # 差分を、そのアルファの半分の重みでベースに重ねる。OpenCV の blendLinear で計算する
+                # （前は numpy の float の大きな配列を何枚も作っていて、1209x2166 の画像で 1 回 0.2 秒ほど
+                # 窓が止まった。位置合わせが終わった時と、一覧で画像を選ぶたびに描き直す）。
+                # 値は正確な値の四捨五入になる（前は切り捨てで、1 段まで暗かった）
+                weight = overlay[:, :, 3].astype(np.float32) * np.float32(0.5 / 255.0)
+                display = cv2.blendLinear(display, cv2.cvtColor(overlay, cv2.COLOR_BGRA2BGR), 1.0 - weight, weight)
             else:
                 display = cv2.addWeighted(display, 0.5, overlay, 0.5, 0)
 
