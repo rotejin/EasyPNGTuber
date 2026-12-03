@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QScrollArea
 from PySide6.QtCore import Qt, Signal, QRect, QPoint
 from PySide6.QtGui import QImage, QPixmap, QPainter, QColor, QMouseEvent
 
-from cv2_utils import convert_to_qimage, create_checkerboard
+from cv2_utils import composite_on_checkerboard, convert_to_qimage, create_checkerboard
 
 
 class PreviewWidget(QWidget):
@@ -28,6 +28,7 @@ class PreviewWidget(QWidget):
 
         # 画像データ
         self.base_image: np.ndarray = None
+        self._base_shown: np.ndarray = None  # ベース画像を表示用に重ねた物（_base_for_display）
         self.overlay_image: np.ndarray = None
         self.mask: np.ndarray = None
 
@@ -75,6 +76,7 @@ class PreviewWidget(QWidget):
     def set_base_image(self, image: np.ndarray):
         """ベース画像を設定"""
         self.base_image = image
+        self._base_shown = None  # 次に見せる時に、重ね直す
         self.update_display()
     
     def set_overlay_image(self, image: np.ndarray):
@@ -186,8 +188,10 @@ class PreviewWidget(QWidget):
         # スケール適用
         if self.scale != 1.0:
             h, w = display.shape[:2]
-            new_w = int(w * self.scale)
-            new_h = int(h * self.scale)
+            # 細い画像でも、表示は 1px 以上にする（0 になると cv2.resize が例外を出し、
+            # 倍率だけ変わって表示が更新されなかった）
+            new_w = max(1, int(w * self.scale))
+            new_h = max(1, int(h * self.scale))
             display = cv2.resize(display, (new_w, new_h), interpolation=cv2.INTER_NEAREST)
         
         # QImageに変換
@@ -204,11 +208,7 @@ class PreviewWidget(QWidget):
         
         # ベース画像準備
         if self.show_base:
-            if len(self.base_image.shape) == 3 and self.base_image.shape[2] == 4:
-                # BGRA -> BGR（アルファを無視）
-                base = cv2.cvtColor(self.base_image, cv2.COLOR_BGRA2BGR)
-            else:
-                base = self.base_image.copy()
+            base = self._base_for_display()
         else:
             # チェッカーボード背景
             base = create_checkerboard((h, w))
@@ -226,6 +226,19 @@ class PreviewWidget(QWidget):
 
         return base
     
+    def _base_for_display(self) -> np.ndarray:
+        """ベース画像を表示用にした物（BGR）。BGRA は、チェッカーボードの上に重ねる。
+
+        透明な所・半透明の輪郭が、保存される画像のとおりに見えるように（前はアルファを捨てていたので、
+        透明な所が、そこに残っている色（ふつうは黒）で見えていた）。重ねるのは、ベース画像を受け取った
+        あと最初に見せる時だけにして、倍率を変える・範囲をドラッグする等のたびには重ね直さない。
+        取っておく物は書き換えられないようにしてある（使う側は、コピーしてから描く）。
+        """
+        if self._base_shown is None:
+            self._base_shown = composite_on_checkerboard(self.base_image)
+            self._base_shown.setflags(write=False)
+        return self._base_shown
+
     def _composite_overlay(self, base: np.ndarray, 
                           overlay: np.ndarray) -> np.ndarray:
         """オーバーレイを合成"""

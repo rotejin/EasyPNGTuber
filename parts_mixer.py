@@ -632,7 +632,8 @@ class PartsMixerWindow(QMainWindow):
         h, w = image.shape[:2]
         max_size = 60
         scale = min(max_size / w, max_size / h, 1.0)
-        thumb_w, thumb_h = int(w * scale), int(h * scale)
+        # 細い画像でも 1px 以上（0 になると cv2.resize が例外を出し、読み込みが途中で止まった）
+        thumb_w, thumb_h = max(1, int(w * scale)), max(1, int(h * scale))
         thumbnail = cv2.resize(image, (thumb_w, thumb_h), interpolation=cv2.INTER_AREA)
 
         qimage = bgra_to_qimage(thumbnail)
@@ -1000,6 +1001,12 @@ class PartsMixerWindow(QMainWindow):
         """プレビュー更新をスケジュール（デバウンス）"""
         self._preview_timer.start()
 
+    def _flush_previews(self):
+        """待っているプレビューの作り直しがあれば、いま済ませる（保存の前に呼ぶ。Mask Composer と同じ）"""
+        if self._preview_timer.isActive():
+            self._preview_timer.stop()
+            self._do_update_previews()
+
     def _do_update_previews(self):
         """実際のプレビュー更新"""
         if not self.items:
@@ -1144,6 +1151,10 @@ class PartsMixerWindow(QMainWindow):
         return compute_common_valid_rect(valid_masks, margin=self.spin_trim_margin.value())
 
     def _save_all(self):
+        # 描いた直後・ソースやフェザーを変えた直後でも、最新の状態の絵を保存する（保存する絵は、200ms 待つ
+        # タイマーで作り直している）。保存先を選ぶ窓が開いている間にタイマーが動くかどうかには頼らず、
+        # 保存する絵とトリミングの範囲を、同じ状態からそろえる
+        self._flush_previews()
         if not self.generated_patterns:
             QMessageBox.warning(self, '警告', '保存する画像がありません')
             return

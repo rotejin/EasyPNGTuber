@@ -24,6 +24,7 @@ from cv2_utils import (
     load_image,
     save_image,
     convert_to_qimage,
+    composite_on_checkerboard,
     compute_common_valid_rect,
     crop_image
 )
@@ -54,10 +55,16 @@ class SimplePreviewWidget(QWidget):
 
     roi_selected = Signal(int, int, int, int)
 
+    # 倍率の範囲。「ウィンドウに合わせる」と縮小・拡大のボタンで、同じ範囲を使う
+    # （前は合わせる方だけ 1% まで下がり、10% 未満に合わせたあとで縮小を押すと、10% に大きくなった）
+    MIN_SCALE = 0.01
+    MAX_SCALE = 5.0
+
     def __init__(self, parent=None):
         super().__init__(parent)
 
         self.base_image: Optional[np.ndarray] = None
+        self._base_shown: Optional[np.ndarray] = None  # ベース画像を表示用に重ねた物
         self.overlay_image: Optional[np.ndarray] = None
         self.scale = 1.0
 
@@ -82,6 +89,7 @@ class SimplePreviewWidget(QWidget):
 
     def set_base_image(self, image: Optional[np.ndarray]):
         self.base_image = image
+        self._base_shown = None  # 次に見せる時に、重ね直す
         self._update_display()
 
     def set_overlay_image(self, image: Optional[np.ndarray]):
@@ -111,7 +119,7 @@ class SimplePreviewWidget(QWidget):
 
         scale_w = (viewport.width() - 20) / img_w
         scale_h = (viewport.height() - 20) / img_h
-        self.scale = max(0.01, min(scale_w, scale_h, 1.0))
+        self.scale = max(self.MIN_SCALE, min(scale_w, scale_h, 1.0))
         self._update_display()
 
     def _update_display(self):
@@ -119,10 +127,14 @@ class SimplePreviewWidget(QWidget):
             self.label.setText("画像を選択してください")
             return
 
-        # 表示画像を作成
-        display = self.base_image.copy()
-        if len(display.shape) == 3 and display.shape[2] == 4:
-            display = cv2.cvtColor(display, cv2.COLOR_BGRA2BGR)
+        # 表示画像を作成（BGRA のベースは、チェッカーボードの上に重ねて、透明な所が分かるようにする。
+        # 前はアルファを捨てていたので、透明な所が、そこに残っている色（ふつうは黒）で見えていた）。
+        # 重ねるのは、ベース画像を受け取ったあと最初に見せる時だけ（範囲のドラッグ中などは重ね直さない）。
+        # 取っておく物は書き換えられないようにしてある（下の _draw_roi は、コピーしてから描く）
+        if self._base_shown is None:
+            self._base_shown = composite_on_checkerboard(self.base_image)
+            self._base_shown.setflags(write=False)
+        display = self._base_shown
 
         # オーバーレイ
         if self.overlay_image is not None:
@@ -140,10 +152,10 @@ class SimplePreviewWidget(QWidget):
         # ROI描画
         display = self._draw_roi(display)
 
-        # スケール
+        # スケール（細い画像でも 1px 以上にする。0 になると cv2.resize が例外を出し、表示が止まった）
         if self.scale != 1.0:
             h, w = display.shape[:2]
-            display = cv2.resize(display, (int(w * self.scale), int(h * self.scale)))
+            display = cv2.resize(display, (max(1, int(w * self.scale)), max(1, int(h * self.scale))))
 
         # 表示
         qimage = convert_to_qimage(display)
@@ -836,12 +848,13 @@ class SimpleAlignerWindow(QMainWindow):
         )
 
     def _zoom_in(self):
-        self.preview.scale = min(5.0, self.preview.scale * 1.25)
+        self.preview.scale = min(SimplePreviewWidget.MAX_SCALE, self.preview.scale * 1.25)
         self._update_zoom_label()
         self.preview._update_display()
 
     def _zoom_out(self):
-        self.preview.scale = max(0.1, self.preview.scale / 1.25)
+        # 下限は「ウィンドウに合わせる」と同じ（前は 10% で、それより小さく合わせたあとに押すと大きくなった）
+        self.preview.scale = max(SimplePreviewWidget.MIN_SCALE, self.preview.scale / 1.25)
         self._update_zoom_label()
         self.preview._update_display()
 

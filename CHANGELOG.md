@@ -61,6 +61,27 @@ Internal clean-up (no change in use): removed unused code (including `convert_fr
 
 Fixed small display issues: GridTiler's "output size" could differ by one pixel from the size actually saved (for example 2400x1411 shown, 2400x1410 saved for a 1700x1000 image in 2x2); in Parts Mixer, zooming out right after "fit" made the previews larger than the fitted size (the zoom label now shows a percentage, as in Mask Composer); and Qt's standard texts such as the Yes/No buttons are now in Japanese in all four tools. Added tests.
 
+- **保存の途中で失敗すると、上書きしようとしたファイルが壊れていた**のを直した。保存先へじかに書いていたので、上書きを認めたあとで（容量不足などで）失敗すると、前のファイルが途中で切れた物になっていました（読み込んでいる元の画像を上書きする時は、元の画像を失いました）。今は同じフォルダの一時ファイルに書き終えてから置き換えるので、失敗しても前のファイルが残ります（4 つのツールすべて）。ファイルを閉じる時の失敗も、保存の失敗として知らせます。置き換える先をウイルス対策などが一瞬開いている時は、少し待って何回か試します。
+- Parts Mixer: 保存する前に、待っているプレビューの作り直しを済ませるようにした（Mask Composer と同じ）。描いた直後に保存しても最新のマスクの絵になることを、フォルダを選ぶ窓が開いている間に作り直しが済むことに頼らずに守ります。
+- これらを見張るテスト（`tests/test_saving.py`）を足した。
+
+Fixed: when a save failed partway (for example, on a full disk) after you agreed to overwrite a file, the old file was left truncated, because images were written directly over it. Images are now written to a temporary file in the same folder and then swapped in, so a failed save keeps the old file (all four tools). Errors when the file is closed are reported as failures too, and a swap blocked for a moment (for example, by antivirus software) is retried. Parts Mixer now finishes any pending preview rebuild before saving, like Mask Composer, instead of relying on it happening while the folder dialog is open. Added tests.
+
+- **透明な画像の輪郭や縁が黒ずむことがあった**のを直した。位置合わせで小数 px 動かす・回転する時と、GridTiler の縮小、分割の端数のピースの大きさ合わせで、アルファを掛けずに補間していたので、透明な所の色（ふつうは黒）が混ざっていました。くっきりした輪郭（アンチエイリアスの無い物）では縁の画素の色が半分近くまで暗くなり、なめらかな輪郭では数段ほどでした。色にアルファを掛けてから補間します。ずれていないピース（整数 px の移動）は、前と同じく元の画素をそのまま写します。
+- **自動トリミングのあとに、空白や暗い縁が残ることがあった**のを直した。有効領域の共通部分の外接矩形で切っていたので、回転を含む位置合わせでは四隅に空白の三角形が残り、小数 px の移動では、外側の空白と混ざった縁の 1 列（半透明で暗い）が残っていました。今は、共通部分に収まるいちばん広い矩形で切り、混ざった縁は有効領域に入れません。**回転や小数 px の移動があった時は、保存される画像が前より小さくなります**（小数の移動では 1px。回転では、1024x1024 の時に 0.5° で 1 辺 10px、2° で 34px ほど）。整数 px の移動だけなら、前と同じ大きさです。
+- これらを見張るテスト（`tests/test_alpha_and_trim.py`）を足した。
+
+Fixed: outlines and image edges could darken when alignment moved a piece by a fraction of a pixel or rotated it, when GridTiler shrank an image, and when an odd-sized piece was resized, because colours were interpolated without their alpha and mixed with the colour of transparent pixels (usually black). Hard (non-antialiased) outlines lost up to about half the brightness of their edge pixels; smooth outlines changed by only a few levels. Colours are now premultiplied by alpha before interpolation; pieces that did not move (whole-pixel shifts) are still copied exactly as before. Auto-trim cropped to the bounding box of the common valid region, so it left blank triangles in the corners after an alignment with rotation, and a darkened, semi-transparent one-pixel edge after a fractional shift. It now crops to the largest rectangle inside the common region and leaves edges mixed with the blank outside out of the valid region. **After rotation or fractional shifts, saved images are smaller than before** (1 px for fractional shifts; for rotation, about 10 px per side at 0.5° and 34 px at 2° for a 1024x1024 image). With whole-pixel shifts only, the size is unchanged. Added tests.
+
+- **プレビューで、透明な所が、そこに残っている色（ふつうは黒）で見えていた**のを直した（Mask Composer・Parts Mixer のプレビューと SimpleAligner）。アルファを捨てて表示していたので、半透明の輪郭も不透明に見えていました。今はチェッカーボードの上に重ねて見せます（保存する画像は変わりません）。
+- **幅か高さが数 px の細い画像で、プレビューやサムネイルが止まっていた**のを直した。縮めた大きさが 0 になって例外が出ていました（Parts Mixer・Mask Composer では、画像の読み込みも途中で止まっていました）。
+- Mask Composer のプレビューと SimpleAligner でも、「ウィンドウに合わせる」で小さくしたあとに縮小を押すと大きくなっていたのを直した（縮小の下限を、合わせる時の下限と同じにした）。
+- Mask Composer: 分割サイズを変えて結果を捨てたあとも「一括保存」が押せたままで、押すと「保存できる画像がありません」と出ていたのを直した。
+- 合成で、マスクのぼかしの所の色が 1 段暗くなることがあったのを直した（切り捨てを四捨五入にした）。
+- これらを見張るテスト（`tests/test_display_details.py`・`tests/test_mask_composer.py`・`tests/test_alpha_and_trim.py`）を足した。
+
+Fixed: the previews in Mask Composer, Parts Mixer and SimpleAligner dropped the alpha channel, so transparent areas showed whatever colour they held (usually black) and semi-transparent outlines looked opaque; they are now shown over a checkerboard (saved images are unchanged). Very thin images (a few pixels wide or tall) stopped the preview and thumbnails, and in Parts Mixer and Mask Composer also stopped loading, because the shrunk size became zero. In Mask Composer and SimpleAligner, zooming out after "fit" made the preview larger; the zoom-out limit now matches the fit limit. In Mask Composer, "save all" stayed enabled after changing the grid size discarded the results. Compositing truncated instead of rounding, so feathered mask edges could come out one level darker. Added tests.
+
 ## [1.1.0] - 2026-11-28
 
 ### 直した不具合（Parts Mixer）

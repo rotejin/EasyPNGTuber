@@ -7,6 +7,8 @@ import numpy as np
 from typing import Optional, Tuple
 from dataclasses import dataclass
 
+from cv2_utils import premultiply_alpha, unpremultiply_alpha
+
 
 @dataclass
 class AlignConfig:
@@ -231,25 +233,29 @@ class Aligner:
         """変換を適用"""
         if output_size is None:
             output_size = (image.shape[1], image.shape[0])
-        
+
         # アルファチャンネル対応
-        if len(image.shape) == 3 and image.shape[2] == 4:
-            # RGBA
-            result = cv2.warpAffine(
-                image, matrix, output_size,
+        is_bgra = len(image.shape) == 3 and image.shape[2] == 4
+        if is_bgra and not _moves_whole_pixels(matrix, output_size):
+            # BGRA（ストレートアルファ）は、色にアルファを掛けてから補間する。そのまま補間すると、
+            # 透明な所（ふつうは黒）や外側の空白の色が混ざって、輪郭や画像の縁が黒ずんでいた
+            warped = cv2.warpAffine(
+                premultiply_alpha(image), matrix, output_size,
                 flags=cv2.INTER_LINEAR,
                 borderMode=cv2.BORDER_CONSTANT,
                 borderValue=(0, 0, 0, 0)
             )
-        else:
-            result = cv2.warpAffine(
-                image, matrix, output_size,
-                flags=cv2.INTER_LINEAR,
-                borderMode=cv2.BORDER_CONSTANT,
-                borderValue=(0, 0, 0)
-            )
-        
-        return result
+            return unpremultiply_alpha(warped)
+
+        # BGR と、整数 px だけ動かす BGRA（ずれていないピースなど）。整数 px の移動では、どの画素も
+        # 元の 1 画素の写しで隣と混ざらないので、そのまま写す（前と同じ結果）。アルファを掛けて戻すと、
+        # 8bit の丸めで、ほとんど透明な画素の色が少し変わってしまう
+        return cv2.warpAffine(
+            image, matrix, output_size,
+            flags=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=(0, 0, 0, 0) if is_bgra else (0, 0, 0)
+        )
 
     def apply_transform_with_mask(
         self,
@@ -259,7 +265,11 @@ class Aligner:
     ) -> Tuple[np.ndarray, np.ndarray]:
         """変換結果と有効領域マスクを返す
 
-        有効領域マスクは、変換後に「元画像由来の画素が存在する領域」を255で表す。
+        有効領域マスクは、変換後に「元画像の画素だけから補間された領域」（外側の空白が
+        少しも混ざっていない所）を255で表す。画像と同じ補間（INTER_LINEAR）で写して、
+        255 のまま残った所だけを有効にする。前は最近傍（INTER_NEAREST）で写していたので、
+        小数の移動で外側の空白と半分ほど混ざった縁の 1 列（半透明で暗い）まで有効になり、
+        自動トリミングのあとにも残っていた。
         """
         if output_size is None:
             output_size = (image.shape[1], image.shape[0])
@@ -268,11 +278,30 @@ class Aligner:
 
         source_h, source_w = image.shape[:2]
         source_valid = np.full((source_h, source_w), 255, dtype=np.uint8)
-        valid_mask = cv2.warpAffine(
+        warped_valid = cv2.warpAffine(
             source_valid, matrix, output_size,
-            flags=cv2.INTER_NEAREST,
+            flags=cv2.INTER_LINEAR,
             borderMode=cv2.BORDER_CONSTANT,
             borderValue=0
         )
+        valid_mask = np.where(warped_valid == 255, 255, 0).astype(np.uint8)
 
         return transformed, valid_mask
+
+
+def _moves_whole_pixels(matrix: np.ndarray, output_size: Tuple[int, int]) -> bool:
+    """warpAffine で matrix を使った時、出力のどの画素も、元の画素をちょうど指すか（整数 px の平行移動だけか）。
+
+    位置合わせでずれていなかったピースの行列は、単位行列か、1e-14 ほどの誤差のある単位行列になる
+    （estimateAffinePartial2D の計算の誤差）。warpAffine は逆行列で元の座標を求めるので、逆行列で、
+    出力の範囲のずれが 1/1000 px 未満かを見る（それなら、補間しても元の画素の写しになる）。
+    """
+    forward = np.asarray(matrix, dtype=np.float64)
+    if forward.shape != (2, 3) or not np.isfinite(forward).all():
+        return False
+    inverse = cv2.invertAffineTransform(forward)
+    width, height = output_size
+    # ずれは座標の一次式なので、出力の隅で最も大きくなる
+    span = np.array([max(width - 1, 0), max(height - 1, 0)], dtype=np.float64)
+    drift = np.abs(inverse[:, :2] - np.eye(2)) @ span + np.abs(inverse[:, 2] - np.round(inverse[:, 2]))
+    return bool((drift < 1e-3).all())

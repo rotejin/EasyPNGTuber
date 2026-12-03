@@ -59,7 +59,7 @@ class Compositor:
         # アルファチャンネルに乗算
         result = diff_image.copy()
         alpha_float = feathered.astype(np.float32) / 255.0
-        result[:, :, 3] = (result[:, :, 3].astype(np.float32) * alpha_float).astype(np.uint8)
+        result[:, :, 3] = np.rint(result[:, :, 3].astype(np.float32) * alpha_float).astype(np.uint8)
         
         return result
 
@@ -111,5 +111,5 @@ class Compositor:
         # 結果を結合
         result = np.concatenate([rgb_out, alpha_out], axis=2)
         
-        # uint8に戻す
-        return (result * 255.0).astype(np.uint8)
+        # uint8に戻す（四捨五入。前は切り捨てで、同じ色どうしを重ねても 1 段暗くなることがあった）
+        return np.clip(np.rint(result * 255.0), 0, 255).astype(np.uint8)

@@ -20,7 +20,7 @@ from PySide6.QtCore import Qt
 sys.path.insert(0, str(Path(__file__).parent))
 
 from qt_japanese import use_japanese_qt_texts
-from cv2_utils import load_image_as_bgra, save_image
+from cv2_utils import load_image_as_bgra, resize_bgra, save_image
 
 
 class GridTilerWindow(QMainWindow):
@@ -189,8 +189,9 @@ class GridTilerWindow(QMainWindow):
         cell_w, cell_h, _, _, scale = self._cell_size()
 
         # OOM対策: 縮小が必要な場合は先に元画像を縮小してからタイリング
+        # （アルファを掛けてから縮める。そのまま縮めると、透明な所の色が混ざって輪郭が黒ずんだ）
         if scale < 1.0:
-            resized = cv2.resize(self.source_image, (cell_w, cell_h), interpolation=cv2.INTER_AREA)
+            resized = resize_bgra(self.source_image, (cell_w, cell_h), interpolation=cv2.INTER_AREA)
             tiled = np.tile(resized, (grid_size, grid_size, 1))
         else:
             # 縮小不要: そのままタイリング
