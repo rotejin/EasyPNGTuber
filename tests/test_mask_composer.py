@@ -178,7 +178,8 @@ class MaskComposerRerunAfterGridChangeTest(unittest.TestCase):
         window, _ = processed_window(self, mask_composer, "MaskComposerWindow")
         stroke(window.mask_canvas, EYE_AREA)
         mask = window.mask_canvas.get_mask()
-        window.combo_grid.setCurrentIndex(1)
+        with mock.patch.object(mask_composer.QMessageBox, "warning"):  # 見本は 3x3 で割り切れない
+            window.combo_grid.setCurrentIndex(1)
         window.combo_grid.setCurrentIndex(0)
         self.assertEqual(window.items, [])
         worker = window.worker
@@ -202,7 +203,8 @@ class MaskComposerGridChangeSaveButtonsTest(unittest.TestCase):
         window, app = processed_window(self, mask_composer, "MaskComposerWindow")
         self.assertTrue(window.btn_save.isEnabled())
         self.assertTrue(window.btn_save_current.isEnabled())
-        window.combo_grid.setCurrentIndex(1)  # 3x3 にする（結果を捨てる）
+        with mock.patch.object(mask_composer.QMessageBox, "warning"):  # 見本は 3x3 で割り切れない
+            window.combo_grid.setCurrentIndex(1)  # 3x3 にする（結果を捨てる）
         self.assertFalse(window.btn_save.isEnabled(), "結果を捨てたのに、一括保存が押せる")
         self.assertFalse(window.btn_save_current.isEnabled())
         window.combo_grid.setCurrentIndex(0)
@@ -210,6 +212,125 @@ class MaskComposerGridChangeSaveButtonsTest(unittest.TestCase):
         wait_until_processed(window, app)
         self.assertTrue(window.btn_save.isEnabled())
         self.assertTrue(window.btn_save_current.isEnabled())
+
+
+class MaskComposerGridDivisibilityTest(unittest.TestCase):
+    """分割サイズを変えた時も、読み込みの時と同じく、割り切れない画像は処理させない（Parts Mixer と同じ）。
+
+    前は確かめずに処理でき、端数を含む端のコマを縮めて、ほかのコマと大きさをそろえていた。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+
+        # このクラスだけ動かした時も、窓を作る前にアプリがあるようにする（無いと Qt が落ちる）
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_a_grid_that_does_not_divide_the_image_stops_processing(self):
+        import mask_composer
+
+        window, _ = processed_window(self, mask_composer, "MaskComposerWindow")  # 806x1444
+        with mock.patch.object(mask_composer.QMessageBox, "warning") as warning:
+            window.combo_grid.setCurrentIndex(1)  # 3x3: 806 も 1444 も 3 で割り切れない
+        warning.assert_called_once()
+        self.assertIn("806x1444", warning.call_args.args[2])
+        self.assertFalse(window.btn_process.isEnabled())
+        self.assertIn("割り切れません", window.lbl_status.text())
+        with mock.patch.object(mask_composer.QMessageBox, "warning") as warning:
+            window.combo_grid.setCurrentIndex(0)  # 2x2 に戻すと、また処理できる
+        warning.assert_not_called()
+        self.assertTrue(window.btn_process.isEnabled())
+
+    def test_a_grid_that_divides_the_image_keeps_processing(self):
+        import cv2_utils
+        import mask_composer
+        from test_saving import open_window
+
+        window = open_window(self, mask_composer, "MaskComposerWindow")
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "sheet_600.png")
+            self.assertTrue(cv2_utils.save_image(path, np.full((600, 600, 4), 255, np.uint8)))
+            window._load_image(path)  # 600 は 2 でも 3 でも割り切れる
+        with mock.patch.object(mask_composer.QMessageBox, "warning") as warning:
+            window.combo_grid.setCurrentIndex(1)
+        warning.assert_not_called()
+        self.assertTrue(window.btn_process.isEnabled())
+
+    def test_the_process_heading_follows_the_grid(self):
+        # 前は、3x3 にしても「2x2 分割 → 位置合わせ」のままだった（画像を読む前も後も）
+        import mask_composer
+        from test_saving import open_window
+
+        window = open_window(self, mask_composer, "MaskComposerWindow")
+        self.assertEqual(window.lbl_process_status.text(), "2x2 分割 → 位置合わせ")
+        window.combo_grid.setCurrentIndex(1)
+        self.assertEqual(window.lbl_process_status.text(), "3x3 分割 → 位置合わせ")
+        window.combo_grid.setCurrentIndex(0)
+        self.assertEqual(window.lbl_process_status.text(), "2x2 分割 → 位置合わせ")
+
+
+class MaskComposerCanvasFitTest(unittest.TestCase):
+    """キャンバスの「ウィンドウに合わせる」と倍率の表示。
+
+    前は、表示欄の大きさに関係なく 600x500 に合わせていた。倍率の表示も、合わせようとした倍率を
+    そのまま出していたので、キャンバスの下限（10%）を切る大きな画像では、表示（例えば 4%）と実際（10%）が違った。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+
+        # このクラスだけ動かした時も、窓を作る前にアプリがあるようにする（無いと Qt が落ちる）
+        cls.app = QApplication.instance() or QApplication([])
+
+    def shown_window(self):
+        import mask_composer
+        from test_saving import open_window
+
+        window = open_window(self, mask_composer, "MaskComposerWindow")
+        window.resize(1400, 900)
+        window.show()
+        settle(self.app, 0.2)
+        return window
+
+    def test_fitting_puts_one_piece_inside_the_canvas_area(self):
+        window = self.shown_window()
+        window.source_image = np.zeros((3000, 1600, 4), np.uint8)  # 2x2 なので、1 コマは 1500x800
+        window.mask_canvas.set_image(np.zeros((1500, 800, 4), np.uint8))
+        viewport = window.canvas_scroll.viewport()
+        available_w, available_h = viewport.width() - 20, viewport.height() - 20
+        window._zoom_fit()
+        canvas = window.mask_canvas
+        # 600x500 ではなく、表示欄の大きさ（余白 20px）に合わせる
+        self.assertAlmostEqual(canvas.zoom_level, min(available_w / 800, available_h / 1500, 1.0))
+        self.assertLess(canvas.zoom_level, 1.0)
+        self.assertLessEqual(canvas.width(), viewport.width())
+        self.assertLessEqual(canvas.height(), viewport.height())
+        self.assertEqual(window.lbl_zoom.text(), f"{int(canvas.zoom_level * 100)}%")
+
+    def test_the_label_shows_the_zoom_the_canvas_really_uses(self):
+        window = self.shown_window()
+        # 1 コマが 12000x200 になる細長いシート（大きさしか使わないので、場所は取らない形で作る）
+        window.source_image = np.broadcast_to(np.zeros(1, np.uint8), (24000, 400, 4))
+        window._zoom_fit()  # 合わせようとする倍率は 10% を切る（前は、それをそのまま 4% などと出していた）
+        self.assertEqual(window.mask_canvas.zoom_level, 0.1)
+        self.assertEqual(window.lbl_zoom.text(), "10%")
+        for _ in range(3):
+            window._zoom_out()
+        self.assertEqual(window.lbl_zoom.text(), "10%")
+        window.mask_canvas.set_image(np.zeros((100, 100, 4), np.uint8))
+        for _ in range(20):
+            window._zoom_in()
+        self.assertEqual(window.mask_canvas.zoom_level, 5.0)
+        self.assertEqual(window.lbl_zoom.text(), "500%")
+        window._zoom_reset()
+        self.assertEqual(window.lbl_zoom.text(), "100%")
+
+    def test_fitting_before_loading_does_nothing(self):
+        window = self.shown_window()
+        window._zoom_fit()
+        self.assertEqual(window.lbl_zoom.text(), "100%")
 
 
 class MaskComposerPreviewTest(unittest.TestCase):

@@ -481,15 +481,15 @@ class MaskComposerWindow(QMainWindow):
         mask_layout.addLayout(zoom_layout)
 
         # MaskCanvas
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(False)
-        scroll.setMinimumHeight(300)
+        self.canvas_scroll = QScrollArea()
+        self.canvas_scroll.setWidgetResizable(False)
+        self.canvas_scroll.setMinimumHeight(300)
 
         self.mask_canvas = MaskCanvas()
         self.mask_canvas.maskChanged.connect(self._on_mask_changed)
-        scroll.setWidget(self.mask_canvas)
+        self.canvas_scroll.setWidget(self.mask_canvas)
 
-        mask_layout.addWidget(scroll)
+        mask_layout.addWidget(self.canvas_scroll)
         center_layout.addWidget(mask_group, stretch=1)
 
         splitter.addWidget(center_panel)
@@ -627,6 +627,8 @@ class MaskComposerWindow(QMainWindow):
         # サムネイルがなければテキスト更新
         if self.source_image is None:
             self.drop_zone.setText(f'{grid_size}x{grid_size}表情シートをここにドロップ')
+        # 処理の枠の見出しも合わせる（前は、3x3 にしても「2x2 分割 → 位置合わせ」のままだった）
+        self.lbl_process_status.setText(f'{grid_size}x{grid_size} 分割 → 位置合わせ')
 
         # ベース選択をリセット・無効化
         self._update_base_combo()
@@ -653,6 +655,21 @@ class MaskComposerWindow(QMainWindow):
             # 押すと「保存できる画像がありません」と出た）
             self.btn_save.setEnabled(False)
             self.btn_save_current.setEnabled(False)
+            # 新しい分割サイズで割り切れない画像は、処理できないようにする（読み込みの時と同じ条件。
+            # Parts Mixer と同じ）。前は確かめずに処理でき、端数を含む端のコマを縮めて、
+            # ほかのコマと大きさをそろえていた
+            h, w = self.source_image.shape[:2]
+            if h % grid_size != 0 or w % grid_size != 0:
+                self.btn_process.setEnabled(False)
+                # 左の枠の幅に収まるよう 1 文にする（どうすればよいかは、次の窓で知らせる）
+                self.lbl_status.setText(f'今の画像（{w}x{h}）は {grid_size}x{grid_size} で割り切れません。')
+                QMessageBox.warning(
+                    self, '警告',
+                    f'現在の画像サイズ ({w}x{h}) は {grid_size}x{grid_size} で割り切れません。\n'
+                    '別の画像を読み込むか、分割サイズを変更してください。'
+                )
+            else:
+                self.btn_process.setEnabled(True)
         self._update_alignment_summary()
 
     def dragEnterEvent(self, event):
@@ -850,35 +867,40 @@ class MaskComposerWindow(QMainWindow):
         self._schedule_previews()
 
     def _zoom_in(self):
-        current_zoom = self.mask_canvas.zoom_level
-        new_zoom = min(5.0, current_zoom * 1.25)
-        self.mask_canvas.set_zoom(new_zoom)
-        self.lbl_zoom.setText(f'{int(new_zoom * 100)}%')
+        self.mask_canvas.set_zoom(self.mask_canvas.zoom_level * 1.25)  # 上限（500%）は set_zoom が守る
+        self._show_canvas_zoom()
 
     def _zoom_out(self):
-        current_zoom = self.mask_canvas.zoom_level
-        new_zoom = max(0.1, current_zoom / 1.25)
-        self.mask_canvas.set_zoom(new_zoom)
-        self.lbl_zoom.setText(f'{int(new_zoom * 100)}%')
+        self.mask_canvas.set_zoom(self.mask_canvas.zoom_level / 1.25)  # 下限（10%）は set_zoom が守る
+        self._show_canvas_zoom()
 
     def _zoom_fit(self):
+        """キャンバスに出る 1 コマ（シートを分割サイズで割った大きさ）が、表示欄（スクロールの中）に
+        収まる倍率にする（100% より大きくはしない）。処理の前に押しても、これから出るコマに合わせられる。
+
+        前は、表示欄の大きさに関係なく 600x500 に合わせていた。倍率の表示も、合わせようとした倍率を
+        そのまま出していたので、キャンバスの下限（10%）を切る大きな画像では、実際（10%）と違っていた。
+        """
         if self.source_image is None:
             return
         h, w = self.source_image.shape[:2]
-        # グリッドサイズに応じてスライスサイズを計算
         grid_size = self.combo_grid.currentData()
-        slice_w = w // grid_size
-        slice_h = h // grid_size
-        available_width = 600
-        available_height = 500
-        scale = min(available_width / slice_w, available_height / slice_h, 1.0)
-        self.mask_canvas.set_zoom(scale)
-        self.lbl_zoom.setText(f'{int(scale * 100)}%')
+        slice_w = max(1, w // grid_size)
+        slice_h = max(1, h // grid_size)
+        viewport = self.canvas_scroll.viewport()
+        available_w = max(1, viewport.width() - 20)
+        available_h = max(1, viewport.height() - 20)
+        self.mask_canvas.set_zoom(min(available_w / slice_w, available_h / slice_h, 1.0))
+        self._show_canvas_zoom()
 
     def _zoom_reset(self):
         """Reset mask canvas zoom to 100%"""
         self.mask_canvas.set_zoom(1.0)
-        self.lbl_zoom.setText('100%')
+        self._show_canvas_zoom()
+
+    def _show_canvas_zoom(self):
+        """キャンバスが実際に使っている倍率（set_zoom で 10%〜500% に収めた物）を表示する"""
+        self.lbl_zoom.setText(f'{int(self.mask_canvas.zoom_level * 100)}%')
 
     def _preview_zoom_in(self):
         """Enlarge all preview widgets"""

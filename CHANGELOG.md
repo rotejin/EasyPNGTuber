@@ -82,6 +82,12 @@ Fixed: outlines and image edges could darken when alignment moved a piece by a f
 
 Fixed: the previews in Mask Composer, Parts Mixer and SimpleAligner dropped the alpha channel, so transparent areas showed whatever colour they held (usually black) and semi-transparent outlines looked opaque; they are now shown over a checkerboard (saved images are unchanged). Very thin images (a few pixels wide or tall) stopped the preview and thumbnails, and in Parts Mixer and Mask Composer also stopped loading, because the shrunk size became zero. In Mask Composer and SimpleAligner, zooming out after "fit" made the preview larger; the zoom-out limit now matches the fit limit. In Mask Composer, "save all" stayed enabled after changing the grid size discarded the results. Compositing truncated instead of rounding, so feathered mask edges could come out one level darker. Added tests.
 
+- Mask Composer: 画像を読み込んだあとに分割サイズを変えた時も、画像がその分割サイズで割り切れるかを確かめるようにした（読み込みの時と、Parts Mixer と同じ）。前は確かめずに「分割＆位置合わせ」ができ、端数を含む端のコマを縮めて、ほかのコマと大きさをそろえていました。割り切れない時は、そのことを知らせて、「分割＆位置合わせ」を押せなくします。「処理」の枠の見出し（「2x2 分割 → 位置合わせ」）も、分割サイズに合わせて変えるようにした（前は 3x3 にしても 2x2 のままでした）。
+- Mask Composer: マスクのキャンバスの「ウィンドウに合わせる」を、実際の表示欄の大きさに合わせるようにした（前は、表示欄の大きさに関係なく 600x500 に合わせていました）。大きな画像で、合わせる倍率がキャンバスの下限（10%）を切る時に、倍率の表示が実際（10%）と違う値（例えば 4%）になっていたのも直した。
+- これらを見張るテスト（`tests/test_mask_composer.py`）を足した。
+
+In Mask Composer, changing the grid size after loading an image now checks that the image divides evenly by the new size, as loading does and as Parts Mixer does. Before, "slice & align" ran anyway and shrank the edge pieces, which hold the remainder, to the size of the others; now it says so and disables "slice & align". The heading of the "process" box ("2x2 slice → align") now follows the grid size; it stayed "2x2" after switching to 3x3. The mask canvas's "fit to window" now fits the actual canvas area instead of a fixed 600x500, and with a large image its zoom label no longer shows a value below the canvas's 10% minimum (for example 4%) while the canvas is at 10%. Added tests.
+
 ## [1.1.0] - 2026-11-28
 
 ### 直した不具合（Parts Mixer）
