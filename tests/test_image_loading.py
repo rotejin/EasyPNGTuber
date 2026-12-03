@@ -30,6 +30,7 @@ import numpy as np  # noqa: E402
 import cv2_utils  # noqa: E402
 from test_parts_mixer import SAMPLE, wait_until_processed  # noqa: E402
 from test_saving import open_window  # noqa: E402
+from test_simple_aligner_state import wait_for_alignment  # noqa: E402
 
 
 def setUpModule():
@@ -156,6 +157,7 @@ class SimpleAlignerImageTest(unittest.TestCase):
         self.window.current_index = 0
         with mock.patch.object(self.module.QMessageBox, "warning") as warning:
             self.window._align_current()
+            wait_for_alignment(self.window)
         warning.assert_not_called()
         self.assertTrue(self.window.images[0].alignment_success)
         with tempfile.TemporaryDirectory() as out, \

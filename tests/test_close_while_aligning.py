@@ -5,7 +5,8 @@
 前は、処理中に「キャンセル → その 1 枚が終わる前に窓を閉じる」と、動いているスレッドが
 壊されて、アプリの終わりに落ちていた（QThread: Destroyed while thread is still running、
 Windows では終了コード 0xC0000409）。落ちるとテストごと終わるので、別のプロセスで試す。
-キャンセルを押さずに閉じた時（タスクバーから閉じる など）も試す。
+キャンセルを押さずに閉じた時（タスクバーから閉じる など）も試す。SimpleAligner も、
+位置合わせを別のスレッドで行うようになったので、同じことを試す。
 
 画面は出しません。設定（QSettings）は、一時フォルダの INI ファイルに差し替えます。
 """
@@ -82,14 +83,80 @@ app.quit()
 print("end", flush=True)
 '''
 
+# SimpleAligner 用: 大きな画像 3 枚の一括位置合わせを始め、（キャンセルして）すぐ窓を閉じる。
+# SimpleAligner も、位置合わせを別のスレッド（AlignWorker）で行うようになったので、同じことを試す
+CHILD_SIMPLE = r'''
+import gc
+import os
+import sys
+from unittest import mock
+
+root, work, how = sys.argv[1], sys.argv[2], sys.argv[3]
+sys.path.insert(0, root)
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+
+import numpy as np
+from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
+
+import simple_aligner_app as module
+
+
+def temporary_settings(organization, application):
+    return QSettings(os.path.join(work, organization + "-" + application + ".ini"), QSettings.Format.IniFormat)
+
+
+app = QApplication([])
+with mock.patch.object(module, "QSettings", temporary_settings):
+    window = module.SimpleAlignerWindow()
+
+# 1 枚の位置合わせに時間がかかるよう、大きな画像にする
+rng = np.random.default_rng(0)
+window.base_image = rng.integers(0, 255, (1500, 1500, 3), dtype=np.uint8)
+for i in range(3):
+    item = module.ImageItem(os.path.join(work, "noise%d.png" % i))
+    item.image = rng.integers(0, 255, (1500, 1500, 3), dtype=np.uint8)
+    window.images.append(item)
+
+# 位置合わせした枚数を数える（閉じたあと、残りの画像まで処理していないか）
+aligned = []
+align = module.Aligner.align
+module.Aligner.align = lambda *args, **kwargs: aligned.append(1) or align(*args, **kwargs)
+
+with mock.patch.object(QMessageBox, "warning") as warning, \
+        mock.patch.object(QMessageBox, "information") as information:
+    window._align_all()
+    app.processEvents()
+    if how == "cancel_then_close":
+        window.progress.findChild(QPushButton).click()  # 「キャンセル」を押して
+    running = window.worker.isRunning()
+    window.close()                                      # その 1 枚が終わる前に、窓を閉じる
+    print("running when closed:", running, flush=True)
+    print("still running after close:", window.worker.isRunning(), flush=True)
+    # 閉じたあとに、処理からの知らせ（「完了」「中止」の窓など）が窓に届かない
+    for _ in range(20):
+        app.processEvents()
+    print("dialogs after close:", warning.call_count + information.call_count, flush=True)
+    print("pieces aligned:", len(aligned), flush=True)
+    del window
+    gc.collect()
+    app.processEvents()
+app.quit()
+print("end", flush=True)
+'''
+
 
 class CloseWhileAligningTest(unittest.TestCase):
 
     def close_while_aligning(self, which, how):
         with tempfile.TemporaryDirectory() as work:
             env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONIOENCODING="utf-8")
+            if which == "simple_aligner_app":
+                command = [sys.executable, "-B", "-c", CHILD_SIMPLE, str(ROOT), work, how]
+            else:
+                command = [sys.executable, "-B", "-c", CHILD, str(ROOT), work, which, how]
             done = subprocess.run(
-                [sys.executable, "-B", "-c", CHILD, str(ROOT), work, which, how],
+                command,
                 capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=300,
             )
         output = done.stdout + done.stderr
@@ -99,7 +166,7 @@ class CloseWhileAligningTest(unittest.TestCase):
         self.assertIn("dialogs after close: 0", output)
         self.assertIn("end", done.stdout)
         self.assertEqual(done.returncode, 0, f"終了コード {done.returncode & 0xFFFFFFFF:#x}\n{output}")
-        # 閉じる時は、いま処理している 1 枚で止める（2x2 の差分 3 枚を、最後まで処理しない）
+        # 閉じる時は、いま処理している 1 枚で止める（差分 3 枚を、最後まで処理しない）
         pieces = [line for line in done.stdout.splitlines() if line.startswith("pieces aligned:")]
         self.assertEqual(len(pieces), 1, output)
         self.assertLessEqual(int(pieces[0].split(":")[1]), 1, output)
@@ -110,12 +177,18 @@ class CloseWhileAligningTest(unittest.TestCase):
     def test_mask_composer_cancel_then_close(self):
         self.close_while_aligning("mask_composer", "cancel_then_close")
 
+    def test_simple_aligner_cancel_then_close(self):
+        self.close_while_aligning("simple_aligner_app", "cancel_then_close")
+
     def test_parts_mixer_close_without_cancel(self):
         # 進捗の窓を経ずに閉じた時（タスクバーから閉じる など）も、閉じる側が止める合図を出す
         self.close_while_aligning("parts_mixer", "close")
 
     def test_mask_composer_close_without_cancel(self):
         self.close_while_aligning("mask_composer", "close")
+
+    def test_simple_aligner_close_without_cancel(self):
+        self.close_while_aligning("simple_aligner_app", "close")
 
 
 class SliceAlignWorkerTest(unittest.TestCase):

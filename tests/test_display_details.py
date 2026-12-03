@@ -172,6 +172,22 @@ class TransparencyPreviewTest(unittest.TestCase):
         self.addCleanup(widget.deleteLater)
         self.check(widget.set_base_image, widget.label)
 
+    def test_simple_aligner_overlay_weight_is_half_of_its_alpha(self):
+        # SimpleAligner は差分を、そのアルファの半分の重みでベースに重ねて見せる。前は numpy の float で
+        # 計算して切り捨てていた（大きな画像では 1 回 0.2 秒ほど窓が止まり、色は 1 段まで暗かった）。
+        # 今は OpenCV の blendLinear で、正確な値の四捨五入（0.5 段まで）
+        from simple_aligner_app import SimplePreviewWidget
+
+        widget = SimplePreviewWidget()
+        self.addCleanup(widget.deleteLater)
+        widget.set_base_image(np.full((40, 120, 3), 100, np.uint8))  # 不透明なグレー
+        widget.set_overlay_image(self.picture())  # 左から 透明・半透明（α=128）・不透明の赤
+        for x, alpha in ((5, 0), (45, 128), (100, 255)):
+            weight = alpha / 255 * 0.5
+            exact = (100 * (1 - weight), 100 * (1 - weight), 100 * (1 - weight) + 255 * weight)
+            for shown, expected in zip(self.shown(widget.label, x, 5), exact):
+                self.assertAlmostEqual(shown, expected, delta=0.51, msg=f"α={alpha}")
+
     def test_images_without_alpha_are_shown_as_they_are(self):
         picture = np.random.default_rng(0).integers(0, 256, (30, 40, 3), dtype=np.uint8)
         self.assertTrue(np.array_equal(cv2_utils.composite_on_checkerboard(picture), picture))
