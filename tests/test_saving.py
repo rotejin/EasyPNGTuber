@@ -33,8 +33,7 @@ import numpy as np  # noqa: E402
 
 import cv2_utils  # noqa: E402
 from test_parts_mixer import (  # noqa: E402
-    MOUTH_AREA, SAMPLE, changed, collect_garbage_now, processed_window, release_class_window, stroke,
-    wait_until_processed,
+    MOUTH_AREA, SAMPLE, changed, collect_garbage_now, processed_window, stroke, wait_until_processed,
 )
 
 YES = None  # QMessageBox.StandardButton.Yes（Qt を読み込んでから入れる）
@@ -92,7 +91,9 @@ def open_processed_window(cls, module, window_class):
 
 
 def close_processed_window(cls):
-    release_class_window(cls)
+    wait_until_processed(cls.window, cls.app)
+    cls.window.close()
+    cls.app.processEvents()
 
 
 def image(seed, height=60, width=80):
