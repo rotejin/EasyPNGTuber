@@ -347,6 +347,22 @@ class SaveImageKeepsTheOldFileTest(unittest.TestCase):
         self.assertTrue(np.array_equal(cv2_utils.load_image(str(self.path)), self.picture))
         self.assertEqual(self.leftovers(), [])
 
+    def test_the_encoded_image_is_written_without_a_copy(self):
+        # tobytes() で写しを作ると、大きな画像では保存の時のメモリが、出力の大きさの分だけ増える（Codex の指摘）
+        written = []
+        real_write = cv2_utils._write_file_replacing
+
+        def capture(path, data):
+            written.append(data)
+            real_write(path, data)
+
+        with mock.patch.object(cv2_utils, "_write_file_replacing", capture):
+            self.assertTrue(cv2_utils.save_image(str(self.path), self.picture))
+        self.assertIsInstance(written[0], memoryview)
+        self.assertIsInstance(written[0].obj, np.ndarray)  # cv2.imencode の配列を、そのまま見ている
+        self.assertTrue(np.array_equal(cv2_utils.load_image(str(self.path)), self.picture))
+        self.assertEqual(self.leftovers(), [])
+
     def test_a_failed_write_keeps_the_old_file(self):
         def disk_full(_):
             raise OSError(errno.ENOSPC, "No space left on device")

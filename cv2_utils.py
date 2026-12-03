@@ -8,7 +8,7 @@ import uuid
 import cv2
 import numpy as np
 from pathlib import Path
-from typing import Optional, Tuple, List
+from typing import Optional, Tuple, List, Union
 
 
 def _to_8bit(img: np.ndarray) -> np.ndarray:
@@ -143,15 +143,17 @@ def save_image(filepath: str, image: np.ndarray) -> bool:
         success, buf = cv2.imencode(ext, image)
         if not success:
             return False
-        _write_file_replacing(path, buf.tobytes())
+        # 符号化した中身を、写しを作らずに書く（tobytes() は同じ大きさの写しをもう 1 つ作るので、
+        # 大きな画像では、保存の時のメモリが出力の大きさの分だけ増える）
+        _write_file_replacing(path, memoryview(buf).cast("B"))
         return True
     except Exception as e:
         print(f"Save error: {e}")
         return False
 
 
-def _write_file_replacing(path: Path, data: bytes) -> None:
-    """data を path に書く。同じフォルダの一時ファイルに書き終えてから、path と置き換える。
+def _write_file_replacing(path: Path, data: Union[bytes, memoryview]) -> None:
+    """data（bytes か memoryview）を path に書く。同じフォルダの一時ファイルに書き終えてから、path と置き換える。
 
     - 書いている途中で失敗しても、path にあった前のファイルは、そのまま残る（一時ファイルは消す）。
     - 閉じる時の失敗（最後の書き出しで容量が足りない等）も、例外として知らせる。numpy の tofile は、
