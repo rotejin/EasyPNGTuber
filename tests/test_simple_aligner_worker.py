@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import cv2_utils  # noqa: E402
+from aligner import Aligner  # noqa: E402
 from test_parts_mixer import SAMPLE  # noqa: E402
 from test_saving import open_window  # noqa: E402
 from test_simple_aligner_state import wait_for_alignment  # noqa: E402
@@ -47,12 +48,12 @@ class Gate:
     on_main_thread に残す（前の作りでは、ここが True になる）。
     """
 
-    def __init__(self, app, module):
+    def __init__(self, app):
         self.app = app
         self.calls = []  # 位置合わせが始まった画像（呼ばれた順）
         self.on_main_thread = False
         self.permits = threading.Semaphore(0)
-        original = module.Aligner.align
+        original = Aligner.align
 
         def gated_align(aligner, base_image, target_image, base_mask=None):
             self.calls.append(target_image)
@@ -62,7 +63,7 @@ class Gate:
                 raise TimeoutError("テストが位置合わせを進めませんでした")
             return original(aligner, base_image, target_image, base_mask=base_mask)
 
-        self.patch = mock.patch.object(module.Aligner, "align", gated_align)
+        self.patch = mock.patch.object(Aligner, "align", gated_align)
 
     def __enter__(self):
         self.patch.start()
@@ -124,7 +125,7 @@ class SimpleAlignerWorkerTest(unittest.TestCase):
         self.paths = paths
 
     def gate(self):
-        return Gate(self.app, self.module)
+        return Gate(self.app)
 
     def list_texts(self):
         return [self.window.image_list.item(i).text() for i in range(self.window.image_list.count())]
@@ -262,14 +263,14 @@ class SimpleAlignerWorkerTest(unittest.TestCase):
     def test_an_error_in_one_image_does_not_stop_the_others(self):
         window = self.window
         broken = window.images[1].image
-        original = self.module.Aligner.align
+        original = Aligner.align
 
         def align(aligner, base_image, target_image, base_mask=None):
             if target_image is broken:
                 raise RuntimeError("テスト用の失敗")
             return original(aligner, base_image, target_image, base_mask=base_mask)
 
-        with mock.patch.object(self.module.Aligner, "align", align), \
+        with mock.patch.object(Aligner, "align", align), \
                 mock.patch.object(self.module.QMessageBox, "information") as information:
             window._align_all()
             wait_for_alignment(window)  # 前は、例外で一括の処理ごと止まった

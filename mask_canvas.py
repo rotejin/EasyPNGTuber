@@ -15,6 +15,10 @@ class MaskCanvas(QWidget):
 
     maskChanged = Signal(np.ndarray)  # マスク変更時
 
+    # 倍率の下限・上限（set_zoom が、この間に収める）
+    MIN_ZOOM = 0.1
+    MAX_ZOOM = 5.0
+
     def __init__(self, parent=None):
         super().__init__(parent)
 
@@ -189,7 +193,7 @@ class MaskCanvas(QWidget):
 
     def set_zoom(self, zoom: float):
         """ズームレベル設定"""
-        self.zoom_level = max(0.1, min(5.0, zoom))
+        self.zoom_level = max(self.MIN_ZOOM, min(self.MAX_ZOOM, zoom))
         if self.base_image is not None:
             h, w = self.base_image.shape[:2]
             self.setFixedSize(int(w * self.zoom_level), int(h * self.zoom_level))

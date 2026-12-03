@@ -10,7 +10,6 @@ import cv2
 import numpy as np
 from pathlib import Path
 from typing import Optional, List
-from dataclasses import dataclass
 
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -18,7 +17,7 @@ from PySide6.QtWidgets import (
     QSplitter, QScrollArea, QProgressDialog, QSpinBox, QSlider,
     QRadioButton, QButtonGroup, QComboBox, QGridLayout, QFrame, QCheckBox
 )
-from PySide6.QtCore import Qt, Signal, QThread, QTimer, QSettings
+from PySide6.QtCore import Qt, QTimer, QSettings
 from PySide6.QtGui import QPixmap, QShortcut, QKeySequence
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -35,7 +34,7 @@ from cv2_utils import (
     compute_common_valid_rect,
     crop_image
 )
-from mask_composer import SliceAlignWorker, SliceItem
+from align_workers import SliceAlignWorker, SliceItem
 
 # 4 パターンの並び。プレビューのラベル（QuadPreviewWidget）、保存ファイル名、
 # 画像を作る順（_generate_4_patterns）は、どれもこの順にそろえる。
@@ -169,7 +168,8 @@ class QuadPreviewWidget(QWidget):
             container_layout.addWidget(label)
 
             # プレビュー
-            preview = PreviewWidget()
+            # 上限は、ボタンで 4 つを一緒に拡大する時と同じにする（前は、ホイールで 1 つだけ 500% まで拡大できた）
+            preview = PreviewWidget(max_scale=PreviewWidget.GROUP_MAX_SCALE)
             preview.setMinimumSize(150, 150)
             self._previews.append(preview)
             container_layout.addWidget(preview)
@@ -286,10 +286,8 @@ class PartsMixerWindow(QMainWindow):
         self.btn_select.clicked.connect(self._select_file)
         drop_layout.addWidget(self.btn_select)
 
-        self.btn_process = QPushButton('分割＆位置合わせ')
-        self.btn_process.setStyleSheet(
-            'background-color: #2563eb; color: white; font-weight: bold; padding: 8px;'
-        )
+        self.btn_process = QPushButton()
+        self._show_process_state(False)
         self.btn_process.clicked.connect(self._execute_process)
         self.btn_process.setEnabled(False)
         drop_layout.addWidget(self.btn_process)
@@ -600,33 +598,23 @@ class PartsMixerWindow(QMainWindow):
             )
             return
 
-        self.current_job_id += 1
+        self._discard_results()
         self.source_image = image
         self.source_path = path
         self._last_input_dir = str(Path(path).parent)
-        self.items = []
-        self.generated_patterns = []
 
         # サムネイル表示
         self._update_drop_zone_thumbnail(image)
 
-        # 前の画像のキャンバス・プレビュー・「処理済み」の表示を、処理前の状態に戻す
-        # （Mask Composer と同じ。前は前の画像とマスクが残り、ボタンも「処理済み」のままだった）
-        self._preview_timer.stop()
+        # 前の画像のキャンバスとプレビューを、処理前の状態に戻す（「処理済み」の表示は _discard_results で
+        # 戻した。Mask Composer と同じ。前は前の画像とマスクが残り、ボタンも「処理済み」のままだった）
         blank = np.zeros((100, 100, 4), dtype=np.uint8)
         for canvas in (self.eye_canvas, self.mouth_canvas):
             canvas.set_overlay_image(None)
             canvas.set_image(blank)
         self.quad_preview.set_images([])
-        self.btn_process.setText('分割＆位置合わせ')
-        self.btn_process.setStyleSheet(
-            'background-color: #2563eb; color: white; font-weight: bold; padding: 8px;'
-        )
 
         self.btn_process.setEnabled(True)
-        self.btn_save.setEnabled(False)
-        self._disable_combos()
-        self.btn_auto_select_sources.setEnabled(False)
         self._update_process_summary()
 
     def _update_drop_zone_thumbnail(self, image: np.ndarray):
@@ -652,14 +640,32 @@ class PartsMixerWindow(QMainWindow):
         self.combo_eye.setEnabled(False)
         self.combo_mouth.setEnabled(False)
 
-    def _on_grid_changed(self, index: int):
-        """グリッドサイズ変更"""
-        self.current_job_id += 1
+    def _show_process_state(self, processed: bool):
+        """「分割＆位置合わせ」のボタンを、処理前（青）か処理済み（緑）の文字と色にする（Mask Composer と同じ）"""
+        self.btn_process.setText('[OK] 処理済み（再実行）' if processed else '分割＆位置合わせ')
+        color = '#16a34a' if processed else '#2563eb'
+        self.btn_process.setStyleSheet(f'background-color: {color}; color: white; font-weight: bold; padding: 8px;')
+
+    def _discard_results(self):
+        """入力（画像・分割サイズ）が変わった時に、前の処理の結果を捨てる（Mask Composer と同じ）。
+
+        読み込みと、分割サイズの変更の両方から呼ぶ。前は別々に書いていて、分割サイズを変えた時は、
+        ボタンが「処理済み（再実行）」のままだった（今は 2x2 だけなので、その道は通らない）。
+        キャンバスに描いたマスクは、ここでは消さない（新しい画像を読んだ時だけ、_load_image で消す）。
+        """
+        self.current_job_id += 1  # 動いている処理の結果は、受け取らない
         self.items = []
         self.generated_patterns = []
-        self._update_combos()
+        self._preview_timer.stop()  # 待っているプレビューの作り直しも、もう要らない
+        self._show_process_state(False)
+        self.btn_save.setEnabled(False)
         self._disable_combos()
         self.btn_auto_select_sources.setEnabled(False)
+
+    def _on_grid_changed(self, index: int):
+        """グリッドサイズ変更"""
+        self._update_combos()
+        self._discard_results()
 
         if self.source_image is not None:
             # グリッドサイズで割り切れるか検証
@@ -674,7 +680,6 @@ class PartsMixerWindow(QMainWindow):
                 )
             else:
                 self.btn_process.setEnabled(True)
-            self.btn_save.setEnabled(False)
         self._update_process_summary()
 
     # === 処理実行 ===
@@ -743,10 +748,7 @@ class PartsMixerWindow(QMainWindow):
         self._update_canvases()
 
         self.btn_process.setEnabled(True)
-        self.btn_process.setText('[OK] 処理済み（再実行）')
-        self.btn_process.setStyleSheet(
-            'background-color: #16a34a; color: white; font-weight: bold; padding: 8px;'
-        )
+        self._show_process_state(True)
         self.combo_grid.setEnabled(True)
 
         # プレビュー更新
@@ -1089,13 +1091,13 @@ class PartsMixerWindow(QMainWindow):
     # === プレビューズーム ===
 
     def _preview_zoom_in(self):
-        self.preview_zoom_level = min(3.0, self.preview_zoom_level * 1.25)
+        self.preview_zoom_level = min(PreviewWidget.GROUP_MAX_SCALE, self.preview_zoom_level * 1.25)
         self._apply_preview_zoom()
 
     def _preview_zoom_out(self):
-        # 下限はプレビューの下限（PreviewWidget.min_scale）と同じ。画面に合わせた倍率が 25% を
+        # 下限はプレビューの下限（PreviewWidget.MIN_SCALE）と同じ。画面に合わせた倍率が 25% を
         # 切っていても、縮小を押して逆に大きくならないように
-        self.preview_zoom_level = max(0.1, self.preview_zoom_level / 1.25)
+        self.preview_zoom_level = max(PreviewWidget.MIN_SCALE, self.preview_zoom_level / 1.25)
         self._apply_preview_zoom()
 
     def _preview_fit(self):

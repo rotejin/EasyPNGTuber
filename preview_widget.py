@@ -14,6 +14,13 @@ from cv2_utils import composite_on_checkerboard, convert_to_qimage, create_check
 class PreviewWidget(QWidget):
     """画像プレビューウィジェット"""
 
+    # 倍率の下限・上限（set_scale が、この間に収める。ボタン・ホイール・「ウィンドウに合わせる」のどれでも）
+    MIN_SCALE = 0.1
+    MAX_SCALE = 5.0
+    # いくつものプレビューを、窓のボタンで一緒に拡大する時の上限（Mask Composer・Parts Mixer）。
+    # 拡大した画像はプレビューごとに持つので、並べた数だけメモリを使う
+    GROUP_MAX_SCALE = 3.0
+
     # シグナル
     mouse_pressed = Signal(int, int)  # x, y
     mouse_moved = Signal(int, int)    # x, y
@@ -21,7 +28,7 @@ class PreviewWidget(QWidget):
     scale_changed = Signal(float)     # scale
     roi_selected = Signal(int, int, int, int)  # x, y, w, h（画像座標）
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, max_scale: float = MAX_SCALE):
         super().__init__(parent)
 
         self.setMinimumSize(400, 400)
@@ -41,8 +48,8 @@ class PreviewWidget(QWidget):
 
         # スケール
         self.scale = 1.0
-        self.min_scale = 0.1
-        self.max_scale = 5.0
+        self.min_scale = self.MIN_SCALE
+        self.max_scale = max_scale
 
         # ドラッグ
         self.dragging = False

@@ -250,11 +250,13 @@ EasyPNGTuber/
 ├── mask_composer.py      # マスク合成
 ├── simple_aligner_app.py # 位置合わせ
 ├── aligner.py            # 位置合わせエンジン
+├── align_workers.py      # 位置合わせを別のスレッドで行う（3 つのツールで共通）
 ├── compositor.py         # 画像合成エンジン
 ├── cv2_utils.py          # OpenCVユーティリティ
 ├── mask_canvas.py        # マスクキャンバスUI
 ├── preview_widget.py     # プレビューUI
 ├── qt_japanese.py        # Qt の標準のボタンを日本語に
+├── qt_layout.py          # 窓が低い時に、操作の列をスクロールさせる
 ├── gemini_prompt.txt     # AI用プロンプト
 ├── pyproject.toml        # 依存パッケージ定義
 ├── uv.lock               # 依存パッケージの固定バージョン

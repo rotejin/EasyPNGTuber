@@ -100,6 +100,7 @@ from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 import simple_aligner_app as module
+from aligner import Aligner
 
 
 def temporary_settings(organization, application):
@@ -120,8 +121,8 @@ for i in range(3):
 
 # 位置合わせした枚数を数える（閉じたあと、残りの画像まで処理していないか）
 aligned = []
-align = module.Aligner.align
-module.Aligner.align = lambda *args, **kwargs: aligned.append(1) or align(*args, **kwargs)
+align = Aligner.align
+Aligner.align = lambda *args, **kwargs: aligned.append(1) or align(*args, **kwargs)
 
 with mock.patch.object(QMessageBox, "warning") as warning, \
         mock.patch.object(QMessageBox, "information") as information:
@@ -218,13 +219,13 @@ class SliceAlignWorkerTest(unittest.TestCase):
 
     def test_finished_is_still_qthreads_own_signal(self):
         # 結果の知らせを finished と名付けると、QThread の「スレッドが終わった」合図を隠してしまう
-        from mask_composer import SliceAlignWorker
+        from align_workers import SliceAlignWorker
 
         self.assertNotIn("finished", SliceAlignWorker.__dict__)
         self.assertIn("completed", SliceAlignWorker.__dict__)
 
     def test_without_cancel_the_results_arrive(self):
-        from mask_composer import SliceAlignWorker
+        from align_workers import SliceAlignWorker
 
         results, errors = self.run_worker(SliceAlignWorker(self.sheet, 7, 2))
         self.assertEqual(errors, [])
@@ -233,7 +234,7 @@ class SliceAlignWorkerTest(unittest.TestCase):
         self.assertEqual((job_id, len(items)), (7, 4))
 
     def test_cancel_during_the_last_piece_is_not_ignored(self):
-        from mask_composer import SliceAlignWorker
+        from align_workers import SliceAlignWorker
 
         worker = SliceAlignWorker(self.sheet, 1, 2)
         align = worker.aligner.align
@@ -252,7 +253,7 @@ class SliceAlignWorkerTest(unittest.TestCase):
         self.assertEqual(errors, ["キャンセルされました"])
 
     def test_stop_and_wait_on_a_worker_that_is_not_running(self):
-        from mask_composer import SliceAlignWorker
+        from align_workers import SliceAlignWorker
 
         worker = SliceAlignWorker(self.sheet, 1, 2)
         worker.stop_and_wait()  # 一度も始めていなくても、何も起きずに戻る

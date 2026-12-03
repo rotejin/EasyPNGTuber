@@ -4,7 +4,6 @@ Simple Aligner - 位置合わせ専用モジュール
 """
 import os
 import sys
-import warnings
 import cv2
 import numpy as np
 from dataclasses import dataclass
@@ -17,10 +16,11 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QGroupBox, QSplitter, QScrollArea, QProgressDialog,
     QCheckBox, QSpinBox, QDoubleSpinBox
 )
-from PySide6.QtCore import Qt, Signal, QPoint, QMimeData, QSettings, QThread
+from PySide6.QtCore import Qt, Signal, QSettings
 from PySide6.QtGui import QPixmap, QMouseEvent, QDragEnterEvent, QDropEvent
 
-from aligner import Aligner, AlignConfig
+from aligner import AlignConfig
+from align_workers import AlignOutcome, AlignWorker
 from qt_japanese import use_japanese_qt_texts
 from qt_layout import scrollable_column
 from cv2_utils import (
@@ -52,7 +52,7 @@ class ImageItem:
         self.alignment_total_matches: int = 0
         self.alignment_error: str = ""
 
-    def set_alignment(self, outcome: "AlignOutcome"):
+    def set_alignment(self, outcome: AlignOutcome):
         """位置合わせの結果を入れる（窓のスレッドで呼ぶ）"""
         self.aligned_image = outcome.aligned_image
         self.aligned_valid_mask = outcome.valid_mask
@@ -62,103 +62,6 @@ class ImageItem:
         self.alignment_inliers = outcome.inliers
         self.alignment_total_matches = outcome.total_matches
         self.alignment_error = outcome.error
-
-
-@dataclass
-class AlignOutcome:
-    """1 枚の位置合わせの結果（ImageItem に入れる値）"""
-    aligned_image: np.ndarray
-    valid_mask: np.ndarray  # 255=有効領域
-    success: bool
-    score: float
-    method: str = ""
-    inliers: int = 0
-    total_matches: int = 0
-    error: str = ""
-
-    @classmethod
-    def failed(cls, image: np.ndarray, error: str) -> "AlignOutcome":
-        """位置合わせできなかった時の結果（変換の行列が出なかった時と同じく、元の画像のまま）"""
-        return cls(image.copy(), np.full(image.shape[:2], 255, dtype=np.uint8), False, 0.0, error=error)
-
-
-def align_to_base(aligner: Aligner, base_image: np.ndarray, image: np.ndarray,
-                  roi_mask: Optional[np.ndarray]) -> AlignOutcome:
-    """image を base_image に位置合わせする。窓の物には触らないので、別のスレッドから呼べる。"""
-    result = aligner.align(base_image, image, base_mask=roi_mask)
-    if result['matrix'] is not None:
-        h, w = base_image.shape[:2]
-        aligned, valid_mask = aligner.apply_transform_with_mask(image, result['matrix'], (w, h))
-    else:
-        # 変換の行列が出なかった時は、元の画像のまま
-        aligned, valid_mask = image.copy(), np.full(image.shape[:2], 255, dtype=np.uint8)
-    return AlignOutcome(
-        aligned_image=aligned,
-        valid_mask=valid_mask,
-        success=bool(result['success']),
-        score=result['score'],
-        method=result.get('method', ''),
-        inliers=int(result.get('inliers', 0)),
-        total_matches=int(result.get('total_matches', 0)),
-        error=result.get('error_message', ''),
-    )
-
-
-class AlignWorker(QThread):
-    """位置合わせを、窓とは別のスレッドで 1 枚ずつ行う。
-
-    前は窓のスレッドで位置合わせしていたので、その間は窓が固まり、進み具合も 1 枚ごとにしか
-    変わらなかった。窓の物（ImageItem・ウィジェット）には触らず、始める時に受け取った画像だけを
-    使う。1 枚ごとの結果を item_done で窓に返し（窓の側で ImageItem に入れる）、最後に all_done で
-    知らせる。止める合図は 1 枚ごとに見るので、いま位置合わせしている 1 枚が終わったところで止まる。
-    知らせの名前は、QThread がもともと持つ finished（スレッドが終わった合図）とは別にする。
-    """
-    item_started = Signal(int, int, str)  # (何枚目か（0 から）, 全部の枚数, 画像の名前)
-    item_done = Signal(object, object)    # (ImageItem, AlignOutcome)
-    all_done = Signal(int, int)           # (位置合わせした枚数, 全部の枚数)
-
-    def __init__(self, base_image: np.ndarray, roi_mask: Optional[np.ndarray],
-                 items: List[ImageItem], parent=None):
-        super().__init__(parent)
-        self.base_image = base_image
-        self.roi_mask = roi_mask
-        # 画像と名前は、ここ（窓のスレッド）で受け取っておく。別のスレッドから ImageItem を読まない
-        self.jobs = [(item, item.image, item.name) for item in items]
-        self.aligner = Aligner(AlignConfig())
-
-    def run(self):
-        done = 0
-        try:
-            for position, (item, image, name) in enumerate(self.jobs):
-                if self.isInterruptionRequested():
-                    break
-                self.item_started.emit(position, len(self.jobs), name)
-                try:
-                    outcome = align_to_base(self.aligner, self.base_image, image, self.roi_mask)
-                except Exception as e:  # 1 枚の失敗で、残りを止めない
-                    outcome = AlignOutcome.failed(image, f"エラー: {e}")
-                self.item_done.emit(item, outcome)
-                done += 1
-        finally:
-            # 何があっても、終わったことは知らせる（知らせないと、窓が「処理中」のままになる）
-            self.all_done.emit(done, len(self.jobs))
-
-    def stop_and_wait(self):
-        """止める合図を出し、窓への知らせを外して、スレッドが終わるまで待つ（窓を閉じる時用）。
-
-        時間は区切らない。区切ると、時間切れの時に、動いているスレッドが壊されて落ちる
-        （QThread: Destroyed while thread is still running）。待つのは、いま位置合わせ
-        している 1 枚が終わるまで。
-        """
-        if not self.isRunning():
-            return
-        self.requestInterruption()
-        with warnings.catch_warnings():
-            # つながっていないシグナルを外すと、PySide6 が RuntimeWarning を出す（害はない）
-            warnings.simplefilter("ignore", RuntimeWarning)
-            for signal in (self.item_started, self.item_done, self.all_done):
-                signal.disconnect()
-        self.wait()
 
 
 @dataclass
