@@ -250,11 +250,13 @@ EasyPNGTuber/
 ├── mask_composer.py      # Mask composition
 ├── simple_aligner_app.py # Image alignment
 ├── aligner.py            # Alignment engine
+├── align_workers.py      # Alignment in a separate thread (shared by three tools)
 ├── compositor.py         # Image compositing engine
 ├── cv2_utils.py          # OpenCV utilities
 ├── mask_canvas.py        # Mask canvas UI
 ├── preview_widget.py     # Preview UI
 ├── qt_japanese.py        # Japanese texts for Qt's standard buttons
+├── qt_layout.py          # Scrolls control columns when a window is too short
 ├── gemini_prompt.txt     # AI prompt
 ├── pyproject.toml        # Dependency definitions
 ├── uv.lock               # Locked dependency versions

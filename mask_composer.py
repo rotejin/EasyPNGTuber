@@ -6,12 +6,10 @@ Mask Composer - PNGTuber差分マスク合成ツール
 ベース画像と各差分の顔を合成して出力する。
 """
 import sys
-import warnings
 import cv2
 import numpy as np
 from pathlib import Path
 from typing import Optional, List
-from dataclasses import dataclass
 
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -19,13 +17,13 @@ from PySide6.QtWidgets import (
     QSplitter, QScrollArea, QProgressDialog, QSpinBox, QSlider,
     QRadioButton, QButtonGroup, QTabWidget, QComboBox, QCheckBox, QDoubleSpinBox
 )
-from PySide6.QtCore import Qt, Signal, QThread, QSettings, QTimer
+from PySide6.QtCore import Qt, QSettings, QTimer
 from PySide6.QtGui import QPixmap, QShortcut, QKeySequence
 
 # パスを追加
 sys.path.insert(0, str(Path(__file__).parent))
 
-from aligner import Aligner, AlignConfig
+from align_workers import SliceAlignWorker, SliceItem
 from compositor import Compositor, CompositeConfig
 from mask_canvas import MaskCanvas
 from preview_widget import PreviewWidget
@@ -33,177 +31,10 @@ from qt_japanese import use_japanese_qt_texts
 from qt_layout import scrollable_column
 from cv2_utils import (
     load_image_as_bgra,
-    resize_bgra,
     save_image,
     compute_common_valid_rect,
     crop_image
 )
-
-
-@dataclass
-class SliceItem:
-    """分割画像アイテム"""
-    index: int
-    image: np.ndarray
-    aligned_image: Optional[np.ndarray] = None
-    valid_mask: Optional[np.ndarray] = None  # 255=有効領域
-    alignment_success: bool = False
-    alignment_score: float = 0.0
-    is_base: bool = False
-
-
-class SliceAlignWorker(QThread):
-    """NxNスライス＆位置合わせワーカースレッド
-
-    結果は completed で知らせる。QThread がもともと持つ finished（スレッドが終わった合図）
-    とは別の物なので、同じ名前で上書きしない。
-    """
-    progress = Signal(int, str)  # (進捗%, メッセージ)
-    completed = Signal(tuple)    # (job_id, SliceItemリスト)
-    error = Signal(str)
-
-    def __init__(self, image: np.ndarray, job_id: int, grid_size: int = 2, parent=None):
-        super().__init__(parent)
-        self.image = image
-        self.job_id = job_id
-        self.grid_size = grid_size  # 2 for 2x2, 3 for 3x3
-        self.aligner = Aligner(AlignConfig())
-
-    def run(self):
-        try:
-            # Step 1: Slice (NxN)
-            self.progress.emit(10, f"画像を分割中（{self.grid_size}x{self.grid_size}）...")
-            slices = self._slice_image_nxn(self.image, self.grid_size)
-
-            expected_count = self.grid_size * self.grid_size
-            if len(slices) != expected_count:
-                self.error.emit(f"{self.grid_size}x{self.grid_size} の分割に失敗しました")
-                return
-
-            # Step 2: base_size決定
-            base_size = (slices[0].shape[1], slices[0].shape[0])  # (width, height)
-
-            # Step 3: Resize（端数ピースをbase_sizeに統一。アルファを掛けてから変えて、輪郭を黒ずませない）
-            self.progress.emit(20, "サイズ調整中...")
-            for i in range(1, len(slices)):
-                if slices[i].shape[:2] != slices[0].shape[:2]:
-                    slices[i] = resize_bgra(slices[i], base_size, interpolation=cv2.INTER_LINEAR)
-
-            # SliceItemリスト作成
-            items: List[SliceItem] = []
-
-            # ベースピース（index=0）
-            base_item = SliceItem(
-                index=0,
-                image=slices[0],
-                aligned_image=slices[0].copy(),
-                valid_mask=np.full(slices[0].shape[:2], 255, dtype=np.uint8),
-                alignment_success=True,
-                alignment_score=1.0,
-                is_base=True
-            )
-            items.append(base_item)
-
-            # Step 4: Align（各差分ピースを位置合わせ）
-            total_diff = len(slices) - 1
-            for i in range(1, len(slices)):
-                if self.isInterruptionRequested():
-                    self.error.emit("キャンセルされました")
-                    return
-
-                progress_pct = 20 + int(70 * i / total_diff)
-                self.progress.emit(progress_pct, f"位置合わせ中... ({i}/{total_diff})")
-
-                # BGRA→BGRに変換してからalign（アルファチャンネル対応）
-                base_for_align = slices[0]
-                target_for_align = slices[i]
-                if len(base_for_align.shape) == 3 and base_for_align.shape[2] == 4:
-                    base_for_align = cv2.cvtColor(base_for_align, cv2.COLOR_BGRA2BGR)
-                if len(target_for_align.shape) == 3 and target_for_align.shape[2] == 4:
-                    target_for_align = cv2.cvtColor(target_for_align, cv2.COLOR_BGRA2BGR)
-
-                result = self.aligner.align(base_for_align, target_for_align)
-
-                item = SliceItem(index=i, image=slices[i])
-
-                if result['matrix'] is not None:
-                    aligned, valid_mask = self.aligner.apply_transform_with_mask(
-                        slices[i], result['matrix'], base_size
-                    )
-                    item.aligned_image = aligned
-                    item.valid_mask = valid_mask
-                    item.alignment_success = bool(result['success'])
-                    item.alignment_score = result['score']
-                else:
-                    # 行列推定失敗時は元画像を保持
-                    item.aligned_image = slices[i].copy()
-                    item.valid_mask = np.full(slices[i].shape[:2], 255, dtype=np.uint8)
-                    item.alignment_success = False
-                    item.alignment_score = result.get('score', 0.0)
-
-                items.append(item)
-
-            # 最後の 1 枚の処理中に押されたキャンセルも、ほかの時と同じく扱う
-            if self.isInterruptionRequested():
-                self.error.emit("キャンセルされました")
-                return
-
-            self.progress.emit(100, "完了")
-            self.completed.emit((self.job_id, items))
-
-        except Exception as e:
-            self.error.emit(f"エラー: {str(e)}")
-
-    def stop_and_wait(self):
-        """止める合図を出し、窓への知らせを外して、スレッドが終わるまで待つ（窓を閉じる時用）。
-
-        時間は区切らない。区切ると、時間切れの時に、動いているスレッドが壊されて落ちる
-        （QThread: Destroyed while thread is still running）。待つのは、いま位置合わせ
-        している 1 枚が終わるまで。
-        """
-        if not self.isRunning():
-            return
-        self.requestInterruption()
-        with warnings.catch_warnings():
-            # つながっていないシグナルを外すと、PySide6 が RuntimeWarning を出す（害はない）
-            warnings.simplefilter("ignore", RuntimeWarning)
-            for signal in (self.progress, self.completed, self.error):
-                signal.disconnect()
-        self.wait()
-
-    def _slice_image_nxn(self, image: np.ndarray, n: int) -> List[np.ndarray]:
-        """画像をNxNグリッド分割"""
-        h, w = image.shape[:2]
-        rows, cols = n, n
-
-        cell_h = h // rows
-        cell_w = w // cols
-
-        # 端数計算
-        extra_h = h - (cell_h * rows)
-        extra_w = w - (cell_w * cols)
-
-        slices = []
-        for row in range(rows):
-            for col in range(cols):
-                y1 = row * cell_h
-                x1 = col * cell_w
-
-                # 最後の行/列は端数を含める
-                if row == rows - 1:
-                    y2 = y1 + cell_h + extra_h
-                else:
-                    y2 = y1 + cell_h
-
-                if col == cols - 1:
-                    x2 = x1 + cell_w + extra_w
-                else:
-                    x2 = x1 + cell_w
-
-                piece = image[y1:y2, x1:x2].copy()
-                slices.append(piece)
-
-        return slices
 
 
 class MaskComposerWindow(QMainWindow):
@@ -305,10 +136,8 @@ class MaskComposerWindow(QMainWindow):
         self.lbl_process_status.setStyleSheet('color: #888;')
         process_layout.addWidget(self.lbl_process_status)
 
-        self.btn_process = QPushButton('分割＆位置合わせ')
-        self.btn_process.setStyleSheet(
-            'background-color: #2563eb; color: white; font-weight: bold; padding: 8px;'
-        )
+        self.btn_process = QPushButton()
+        self._show_process_state(False)
         self.btn_process.clicked.connect(self._execute_process)
         self.btn_process.setEnabled(False)
         process_layout.addWidget(self.btn_process)
@@ -338,8 +167,6 @@ class MaskComposerWindow(QMainWindow):
         self.lbl_alignment_summary.setStyleSheet('color: #888;')
         process_layout.addWidget(self.lbl_alignment_summary)
 
-        # 処理済みフラグ
-        self.is_processed = False
         left_layout.addWidget(process_group)
 
         # Brush settings
@@ -623,6 +450,28 @@ class MaskComposerWindow(QMainWindow):
             "border-radius: 5px; padding: 20px; color: #888;"
         )
 
+    def _show_process_state(self, processed: bool):
+        """「分割＆位置合わせ」のボタンを、処理前（青）か処理済み（緑）の文字と色にする（Parts Mixer と同じ）"""
+        self.is_processed = processed
+        self.btn_process.setText('[OK] 処理済み（再実行）' if processed else '分割＆位置合わせ')
+        color = '#16a34a' if processed else '#2563eb'
+        self.btn_process.setStyleSheet(f'background-color: {color}; color: white; font-weight: bold; padding: 8px;')
+
+    def _discard_results(self):
+        """入力（画像・分割サイズ）が変わった時に、前の処理の結果を捨てる。
+
+        読み込みと、分割サイズの変更の両方から呼ぶ。前は別々に書いていて、ボタンの文字が食い違い
+        （読み込みの後だけ「[ ] 分割＆位置合わせ」）、一括保存のボタンを止め忘れたこともあった。
+        キャンバスに描いたマスクは、ここでは消さない（新しい画像を読んだ時だけ、_load_image で消す）。
+        """
+        self.current_job_id += 1  # 動いている処理の結果は、受け取らない
+        self.items = []
+        self.composited_images = []
+        self._preview_timer.stop()  # 待っているプレビューの作り直しも、もう要らない
+        self._show_process_state(False)
+        self.btn_save.setEnabled(False)
+        self.btn_save_current.setEnabled(False)
+
     def _on_grid_changed(self, index: int):
         """Handle grid size change"""
         grid_size = self.combo_grid.currentData()
@@ -639,24 +488,13 @@ class MaskComposerWindow(QMainWindow):
         # プレビュータブを再構築
         self._update_preview_tabs_for_base()
 
-        # Invalidate any running job by incrementing job_id
-        self.current_job_id += 1
+        # 前の結果を捨てる（読み込みの時と同じ。保存のボタンも止める）。描いたマスクは残し、
+        # やり直す時に、消してよいかを確かめる
+        self._discard_results()
 
-        # Reset state if image was loaded
         if self.source_image is not None:
-            self.items = []
-            self.composited_images = []
-            self.is_processed = False
-            self.btn_process.setText('分割＆位置合わせ')
-            self.btn_process.setStyleSheet(
-                'background-color: #2563eb; color: white; font-weight: bold; padding: 8px;'
-            )
             self.lbl_status.setText('分割サイズを変更しました。分割＆位置合わせを実行してください。')
             self.lbl_status.setStyleSheet('color: #fbbf24;')
-            # 結果を捨てたので、保存のボタンは両方とも止める（前は一括保存が押せたままで、
-            # 押すと「保存できる画像がありません」と出た）
-            self.btn_save.setEnabled(False)
-            self.btn_save_current.setEnabled(False)
             # 新しい分割サイズで割り切れない画像は、処理できないようにする（読み込みの時と同じ条件。
             # Parts Mixer と同じ）。前は確かめずに処理でき、端数を含む端のコマを縮めて、
             # ほかのコマと大きさをそろえていた
@@ -714,12 +552,10 @@ class MaskComposerWindow(QMainWindow):
             )
             return
 
-        self.current_job_id += 1
+        self._discard_results()
         self.source_image = image
         self.source_path = path
         self._last_input_dir = str(Path(path).parent)
-        self.items = []
-        self.composited_images = []
 
         filename = Path(path).name
         self.lbl_filename.setText(f'ファイル: {filename}')
@@ -731,20 +567,11 @@ class MaskComposerWindow(QMainWindow):
         self._update_drop_zone_thumbnail(image)
 
         self.btn_process.setEnabled(True)
-        self.btn_save.setEnabled(False)
-        self.btn_save_current.setEnabled(False)
         self.btn_clear_mask.setEnabled(False)
         self.combo_base.setEnabled(False)
         self.base_index = 0
         self.lbl_status.setText('「分割＆位置合わせ」ボタンを押してください')
         self.lbl_status.setStyleSheet('color: #fbbf24;')  # Yellow to indicate action needed
-
-        # ボタンを未処理状態にリセット
-        self.is_processed = False
-        self.btn_process.setText('[ ] 分割＆位置合わせ')
-        self.btn_process.setStyleSheet(
-            'background-color: #2563eb; color: white; font-weight: bold; padding: 8px;'
-        )
 
         # キャンバスをリセット
         self.mask_canvas.set_image(np.zeros((100, 100, 4), dtype=np.uint8))
@@ -827,12 +654,7 @@ class MaskComposerWindow(QMainWindow):
         self.btn_process.setEnabled(True)
         self.combo_grid.setEnabled(True)  # Re-enable grid change after processing
 
-        # 処理済み状態に変更（ボタンの見た目を更新）
-        self.is_processed = True
-        self.btn_process.setText('[OK] 処理済み（再実行）')
-        self.btn_process.setStyleSheet(
-            'background-color: #16a34a; color: white; font-weight: bold; padding: 8px;'
-        )
+        self._show_process_state(True)
 
         self._update_previews()
         self._update_alignment_summary()
@@ -869,11 +691,11 @@ class MaskComposerWindow(QMainWindow):
         self._schedule_previews()
 
     def _zoom_in(self):
-        self.mask_canvas.set_zoom(self.mask_canvas.zoom_level * 1.25)  # 上限（500%）は set_zoom が守る
+        self.mask_canvas.set_zoom(self.mask_canvas.zoom_level * 1.25)  # 上限（MaskCanvas.MAX_ZOOM）は set_zoom が守る
         self._show_canvas_zoom()
 
     def _zoom_out(self):
-        self.mask_canvas.set_zoom(self.mask_canvas.zoom_level / 1.25)  # 下限（10%）は set_zoom が守る
+        self.mask_canvas.set_zoom(self.mask_canvas.zoom_level / 1.25)  # 下限（MaskCanvas.MIN_ZOOM）は set_zoom が守る
         self._show_canvas_zoom()
 
     def _zoom_fit(self):
@@ -906,29 +728,33 @@ class MaskComposerWindow(QMainWindow):
 
     def _preview_zoom_in(self):
         """Enlarge all preview widgets"""
-        self.preview_zoom_level = min(3.0, self.preview_zoom_level * 1.25)
+        self.preview_zoom_level = min(PreviewWidget.GROUP_MAX_SCALE, self.preview_zoom_level * 1.25)
         self._apply_preview_zoom()
 
     def _preview_zoom_out(self):
         """Shrink all preview widgets"""
-        # 下限はプレビューの下限（PreviewWidget.min_scale）と同じ（Parts Mixer と同じ）。前は 25% で、
+        # 下限はプレビューの下限（PreviewWidget.MIN_SCALE）と同じ（Parts Mixer と同じ）。前は 25% で、
         # 大きな画像を「ウィンドウに合わせる」と 25% を切るので、そのあと縮小を押すと逆に大きくなった
-        self.preview_zoom_level = max(0.1, self.preview_zoom_level / 1.25)
+        self.preview_zoom_level = max(PreviewWidget.MIN_SCALE, self.preview_zoom_level / 1.25)
         self._apply_preview_zoom()
 
     def _preview_fit(self):
-        """Fit all previews to window"""
-        all_previews = [self.preview_base] + self.preview_widgets
-        for pw in all_previews:
-            pw.fit_to_window()
-        # Sync internal zoom level with actual preview scale
-        # Use base preview's scale as reference (all should be same)
-        if self.preview_base.base_image is not None:
-            self.preview_zoom_level = self.preview_base.scale
-            self.lbl_preview_zoom.setText(f'{int(self.preview_zoom_level * 100)}%')
+        """いま見えているプレビューの欄に収まる倍率を、全部のプレビューに使う。
+
+        どのプレビューも、同じ大きさの画像（ベースのコマの大きさ）を見せるので、倍率は 1 つでよい。
+        前はプレビューごとに合わせていたが、隠れているタブは欄の大きさがまだ決まっていないので、
+        見えているタブより小さく合わせていた（表示は、見えているタブの倍率だった）。そのまま差分の
+        タブで縮小を押すと、逆に大きくなった。
+        """
+        shown = self.tab_preview.currentWidget()
+        if not isinstance(shown, PreviewWidget) or shown.base_image is None:
+            shown = self.preview_base
+        if shown.base_image is not None:
+            shown.fit_to_window()
+            self.preview_zoom_level = shown.scale
         else:
             self.preview_zoom_level = 1.0
-            self.lbl_preview_zoom.setText('100%')
+        self._apply_preview_zoom()
 
     def _apply_preview_zoom(self):
         """Apply zoom level to all preview widgets"""
@@ -1069,13 +895,14 @@ class MaskComposerWindow(QMainWindow):
 
         # ベースタブを追加
         base_label = self._get_position_label(self.base_index, grid_size)
-        self.preview_base = PreviewWidget()
+        # 上限は、ボタンで全部を一緒に拡大する時と同じにする（前は、ホイールで 1 つだけ 500% まで拡大できた）
+        self.preview_base = PreviewWidget(max_scale=PreviewWidget.GROUP_MAX_SCALE)
         self.tab_preview.addTab(self.preview_base, f'ベース（{base_label}）')
 
         # 差分タブを追加（ベース以外の画像）
         diff_indices = self._get_diff_indices()
         for i, diff_idx in enumerate(diff_indices):
-            preview = PreviewWidget()
+            preview = PreviewWidget(max_scale=PreviewWidget.GROUP_MAX_SCALE)
             pos_label = self._get_position_label(diff_idx, grid_size)
             self.tab_preview.addTab(preview, f'差分{i + 1}（{pos_label}）')
             self.preview_widgets.append(preview)
