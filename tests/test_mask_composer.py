@@ -190,6 +190,28 @@ class MaskComposerRerunAfterGridChangeTest(unittest.TestCase):
         self.assertTrue(np.array_equal(window.mask_canvas.mask, mask))
 
 
+class MaskComposerGridChangeSaveButtonsTest(unittest.TestCase):
+    """分割サイズを変えて結果を捨てたら、保存のボタンは両方とも押せなくする。
+
+    前は個別保存だけ止めていて、一括保存は押せたまま（押すと「保存できる画像がありません」と出た）。
+    """
+
+    def test_changing_the_grid_disables_both_save_buttons(self):
+        import mask_composer
+
+        window, app = processed_window(self, mask_composer, "MaskComposerWindow")
+        self.assertTrue(window.btn_save.isEnabled())
+        self.assertTrue(window.btn_save_current.isEnabled())
+        window.combo_grid.setCurrentIndex(1)  # 3x3 にする（結果を捨てる）
+        self.assertFalse(window.btn_save.isEnabled(), "結果を捨てたのに、一括保存が押せる")
+        self.assertFalse(window.btn_save_current.isEnabled())
+        window.combo_grid.setCurrentIndex(0)
+        window._execute_process()  # やり直すと、また押せる
+        wait_until_processed(window, app)
+        self.assertTrue(window.btn_save.isEnabled())
+        self.assertTrue(window.btn_save_current.isEnabled())
+
+
 class MaskComposerPreviewTest(unittest.TestCase):
     """描いている間はプレビューを作り直さず、手を止めてから 1 回だけ作り直す。
 

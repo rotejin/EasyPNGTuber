@@ -212,11 +212,13 @@ The `sample/` folder contains sample images for testing.
 - **ORB feature matching**
 - **RANSAC** for affine transformation estimation
 - Binary descriptors are matched with a binary-appropriate distance metric (Hamming distance)
+- Images with transparency are interpolated with premultiplied alpha, so semi-transparent outlines and image edges do not darken
 
 ### Auto-Trim Specification
 
-- A valid-region mask is generated together with each affine transform
-- Save-time cropping uses the intersection of valid regions across selected images
+- A valid-region mask is generated together with each affine transform (pixels interpolated only from the source image; the edge mixed with the blank outside is excluded)
+- Save-time cropping uses the largest rectangle that fits inside the intersection of valid regions across selected images (with a margin of `0px`, no blank corners remain, even after an alignment that includes rotation)
+- The margin extends that rectangle outward (the added border may contain blank pixels)
 - One shared crop rectangle is applied to all outputs to keep frame dimensions consistent
 
 ### Constraint Parameters

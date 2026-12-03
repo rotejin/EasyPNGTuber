@@ -32,6 +32,7 @@ from preview_widget import PreviewWidget
 from qt_japanese import use_japanese_qt_texts
 from cv2_utils import (
     load_image_as_bgra,
+    resize_bgra,
     save_image,
     compute_common_valid_rect,
     crop_image
@@ -81,11 +82,11 @@ class SliceAlignWorker(QThread):
             # Step 2: base_size決定
             base_size = (slices[0].shape[1], slices[0].shape[0])  # (width, height)
 
-            # Step 3: Resize（端数ピースをbase_sizeに統一）
+            # Step 3: Resize（端数ピースをbase_sizeに統一。アルファを掛けてから変えて、輪郭を黒ずませない）
             self.progress.emit(20, "サイズ調整中...")
             for i in range(1, len(slices)):
                 if slices[i].shape[:2] != slices[0].shape[:2]:
-                    slices[i] = cv2.resize(slices[i], base_size, interpolation=cv2.INTER_LINEAR)
+                    slices[i] = resize_bgra(slices[i], base_size, interpolation=cv2.INTER_LINEAR)
 
             # SliceItemリスト作成
             items: List[SliceItem] = []
@@ -593,11 +594,12 @@ class MaskComposerWindow(QMainWindow):
         """ドロップゾーンにサムネイル表示"""
         from cv2_utils import bgra_to_qimage
 
-        # サムネイルサイズに縮小（最大80px）
+        # サムネイルサイズに縮小（最大80px。細い画像でも 1px 以上。0 になると cv2.resize が例外を出し、
+        # 読み込みが途中で止まって、ボタンなどが前の画像のままになった）
         h, w = image.shape[:2]
         max_size = 80
         scale = min(max_size / w, max_size / h, 1.0)
-        thumb_w, thumb_h = int(w * scale), int(h * scale)
+        thumb_w, thumb_h = max(1, int(w * scale)), max(1, int(h * scale))
         thumbnail = cv2.resize(image, (thumb_w, thumb_h), interpolation=cv2.INTER_AREA)
 
         # QPixmapに変換して表示
@@ -647,6 +649,9 @@ class MaskComposerWindow(QMainWindow):
             )
             self.lbl_status.setText('分割サイズを変更しました。分割＆位置合わせを実行してください。')
             self.lbl_status.setStyleSheet('color: #fbbf24;')
+            # 結果を捨てたので、保存のボタンは両方とも止める（前は一括保存が押せたままで、
+            # 押すと「保存できる画像がありません」と出た）
+            self.btn_save.setEnabled(False)
             self.btn_save_current.setEnabled(False)
         self._update_alignment_summary()
 
@@ -882,7 +887,9 @@ class MaskComposerWindow(QMainWindow):
 
     def _preview_zoom_out(self):
         """Shrink all preview widgets"""
-        self.preview_zoom_level = max(0.25, self.preview_zoom_level / 1.25)
+        # 下限はプレビューの下限（PreviewWidget.min_scale）と同じ（Parts Mixer と同じ）。前は 25% で、
+        # 大きな画像を「ウィンドウに合わせる」と 25% を切るので、そのあと縮小を押すと逆に大きくなった
+        self.preview_zoom_level = max(0.1, self.preview_zoom_level / 1.25)
         self._apply_preview_zoom()
 
     def _preview_fit(self):

@@ -8,9 +8,14 @@
 - 個別保存のトリミングは、対象の 1〜2 枚だけで範囲を決めていて、一括保存と大きさがずれた
   （README の「全出力で同一矩形」と食い違っていた）。
 - Parts Mixer の一括保存は、失敗しても 1 枚ごとにエラーの窓を出したあと、「完了」と出していた。
+- 保存は保存先へじかに書いていたので、上書きを認めたあとで（容量不足などで）失敗すると、
+  前のファイルが途中で切れた物になっていた。
+- Parts Mixer は、描いた直後（プレビューの作り直しを待っている間）の保存で、待っている作り直しを
+  先に済ませていなかった（Mask Composer は済ませる）。
 
 画面は出しません。設定（QSettings）は、一時フォルダの INI ファイルに差し替えます。
 """
+import errno
 import os
 import sys
 import tempfile
@@ -27,7 +32,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np  # noqa: E402
 
 import cv2_utils  # noqa: E402
-from test_parts_mixer import SAMPLE, collect_garbage_now, wait_until_processed  # noqa: E402
+from test_parts_mixer import (  # noqa: E402
+    MOUTH_AREA, SAMPLE, changed, collect_garbage_now, processed_window, stroke, wait_until_processed,
+)
 
 YES = None  # QMessageBox.StandardButton.Yes（Qt を読み込んでから入れる）
 NO = None
@@ -318,6 +325,101 @@ class PartsMixerSaveFailureTest(unittest.TestCase):
         warning.assert_not_called()
         information.assert_called_once()
         self.assertIn("4 枚の画像を保存しました", information.call_args.args[2])
+
+
+class SaveImageKeepsTheOldFileTest(unittest.TestCase):
+    """保存の途中で失敗しても、前からあるファイルを壊さない（一時ファイルに書いてから置き換える）。"""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.path = self.folder / "上書きの確かめ.png"
+        self.path.write_bytes(b"old picture")
+        self.picture = image(5)
+
+    def leftovers(self):
+        """保存先のフォルダに残った、保存先のファイル以外の物（一時ファイルなど）"""
+        return sorted(p.name for p in self.folder.iterdir() if p.name != self.path.name)
+
+    def test_overwriting_replaces_the_file(self):
+        self.assertTrue(cv2_utils.save_image(str(self.path), self.picture))
+        self.assertTrue(np.array_equal(cv2_utils.load_image(str(self.path)), self.picture))
+        self.assertEqual(self.leftovers(), [])
+
+    def test_the_encoded_image_is_written_without_a_copy(self):
+        # tobytes() で写しを作ると、大きな画像では保存の時のメモリが、出力の大きさの分だけ増える（Codex の指摘）
+        written = []
+        real_write = cv2_utils._write_file_replacing
+
+        def capture(path, data):
+            written.append(data)
+            real_write(path, data)
+
+        with mock.patch.object(cv2_utils, "_write_file_replacing", capture):
+            self.assertTrue(cv2_utils.save_image(str(self.path), self.picture))
+        self.assertIsInstance(written[0], memoryview)
+        self.assertIsInstance(written[0].obj, np.ndarray)  # cv2.imencode の配列を、そのまま見ている
+        self.assertTrue(np.array_equal(cv2_utils.load_image(str(self.path)), self.picture))
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_failed_write_keeps_the_old_file(self):
+        def disk_full(_):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        with mock.patch.object(cv2_utils.os, "fsync", disk_full):
+            self.assertFalse(cv2_utils.save_image(str(self.path), self.picture))
+        self.assertEqual(self.path.read_bytes(), b"old picture")
+        self.assertEqual(self.leftovers(), [], "一時ファイルが残った")
+
+    def test_when_the_file_cannot_be_replaced_the_old_file_is_kept(self):
+        with mock.patch.object(cv2_utils.os, "replace", side_effect=PermissionError(13, "in use")) as replace, \
+                mock.patch.object(cv2_utils.time, "sleep"):
+            self.assertFalse(cv2_utils.save_image(str(self.path), self.picture))
+        self.assertEqual(replace.call_count, 5)  # 一瞬だけ使われている時のために、何回か試してから諦める
+        self.assertEqual(self.path.read_bytes(), b"old picture")
+        self.assertEqual(self.leftovers(), [], "一時ファイルが残った")
+
+    def test_a_briefly_busy_file_is_replaced_after_a_retry(self):
+        # Windows では、ウイルス対策などが一瞬ファイルを開いていると、置き換えが PermissionError になる
+        real_replace = os.replace
+        calls = []
+
+        def busy_twice(source, target):
+            calls.append(target)
+            if len(calls) <= 2:
+                raise PermissionError(32, "used by another process")
+            real_replace(source, target)
+
+        with mock.patch.object(cv2_utils.os, "replace", busy_twice), mock.patch.object(cv2_utils.time, "sleep"):
+            self.assertTrue(cv2_utils.save_image(str(self.path), self.picture))
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(np.array_equal(cv2_utils.load_image(str(self.path)), self.picture))
+        self.assertEqual(self.leftovers(), [])
+
+
+class PartsMixerSaveRightAfterDrawingTest(unittest.TestCase):
+
+    def test_saving_all_right_after_drawing_saves_the_new_mask(self):
+        import parts_mixer
+
+        window, _ = processed_window(self, parts_mixer, "PartsMixerWindow")
+        window.check_auto_trim.setChecked(False)
+        window._preview_timer.stop()
+        window._do_update_previews()  # マスクの無い 4 パターン（保存のボタンが押せる状態）
+        stroke(window.mouth_canvas, MOUTH_AREA)
+        self.assertTrue(window._preview_timer.isActive(), "作り直しを待っていない（テストの前提が崩れた）")
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.object(parts_mixer.QFileDialog, "getExistingDirectory", return_value=folder), \
+                    mock.patch.object(parts_mixer.QMessageBox, "information"), \
+                    mock.patch.object(parts_mixer.QMessageBox, "warning") as warning:
+                window._save_all()  # 手を止めて 200ms たつ前に保存する
+            warning.assert_not_called()
+            saved = cv2_utils.load_image(os.path.join(folder, "tomari_sample_eyeOFF_mouthON.png"))
+        self.assertIsNotNone(saved)
+        base = window.items[window.base_index].aligned_image
+        self.assertGreater(changed(saved, base, MOUTH_AREA), 300, "保存した絵に、描いた口のマスクが入っていない")
+        self.assertTrue(np.array_equal(saved, window.generated_patterns[2]))  # eyeOFF_mouthON
 
 
 if __name__ == "__main__":
