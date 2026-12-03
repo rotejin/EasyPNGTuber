@@ -22,6 +22,7 @@ from PySide6.QtGui import QPixmap, QMouseEvent, QDragEnterEvent, QDropEvent
 
 from aligner import Aligner, AlignConfig
 from qt_japanese import use_japanese_qt_texts
+from qt_layout import scrollable_column
 from cv2_utils import (
     load_image,
     save_image,
@@ -590,7 +591,8 @@ class SimpleAlignerWindow(QMainWindow):
 
         right_layout.addStretch()
 
-        splitter.addWidget(right_panel)
+        # 窓が低い時は、ボタンなどを押しつぶさずに、列をスクロールさせる（qt_layout を参照）
+        splitter.addWidget(scrollable_column(right_panel))
 
         splitter.setSizes([200, 600, 200])
         layout.addWidget(splitter)

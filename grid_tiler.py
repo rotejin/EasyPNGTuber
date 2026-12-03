@@ -20,6 +20,7 @@ from PySide6.QtCore import Qt
 sys.path.insert(0, str(Path(__file__).parent))
 
 from qt_japanese import use_japanese_qt_texts
+from qt_layout import scrollable_column
 from cv2_utils import load_image_as_bgra, resize_bgra, save_image
 
 
@@ -40,9 +41,8 @@ class GridTilerWindow(QMainWindow):
         self._setup_ui()
 
     def _setup_ui(self):
-        central = QWidget()
-        self.setCentralWidget(central)
-        main_layout = QVBoxLayout(central)
+        content = QWidget()
+        main_layout = QVBoxLayout(content)
 
         # グリッドサイズ選択
         grid_group = QGroupBox('グリッドサイズ')
@@ -103,6 +103,8 @@ class GridTilerWindow(QMainWindow):
         main_layout.addWidget(save_group)
 
         main_layout.addStretch()
+        # 窓が低い時は、ボタンなどを押しつぶさずに、列をスクロールさせる（qt_layout を参照）
+        self.setCentralWidget(scrollable_column(content))
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls():

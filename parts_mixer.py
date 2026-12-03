@@ -27,6 +27,7 @@ from compositor import Compositor, CompositeConfig
 from mask_canvas import MaskCanvas
 from preview_widget import PreviewWidget
 from qt_japanese import use_japanese_qt_texts
+from qt_layout import scrollable_column
 from cv2_utils import (
     load_image_as_bgra,
     save_image,
@@ -415,7 +416,8 @@ class PartsMixerWindow(QMainWindow):
         left_layout.addWidget(save_group)
 
         left_layout.addStretch()
-        splitter.addWidget(left_panel)
+        # 窓が低い時は、ボタンなどを押しつぶさずに、列をスクロールさせる（qt_layout を参照）
+        splitter.addWidget(scrollable_column(left_panel))
 
         # === 中央パネル（マスクキャンバス） ===
         center_panel = QWidget()
